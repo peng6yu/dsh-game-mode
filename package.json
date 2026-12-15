@@ -1,6 +1,6 @@
 {
   "name": "@peng1234/dsh-game-mode",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A game-pass agent preset for DeepSeek Harness: the PTC preset (code mode, run_code) plus a game pass - pick the loop yourself, bind a palette, build a playable single-file game, playtest it in headless Chrome, reskin or restyle it, generate sprites, cut a 9:16 trailer, then hand it over. Ships 11 playable templates across all five loop engines, 12 palettes, seven scripts (playtest, palette, reskin, sprites, trailer, export-minigame, gallery) and optional access to the 475 published OpenGame templates.",
   "type": "module",
   "license": "MIT",

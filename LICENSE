@@ -19,29 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-SCOPE
-
-This MIT licence covers the DeepSeek Harness integration in this package: the
-agent preset and plugin patches, the `game-mode` skill text and its references,
-the eleven playable templates, the twelve palettes, the seven scripts
-(`playtest.mjs`, `palette.mjs`, `reskin.mjs`, `sprites.mjs`, `trailer.mjs`,
-`export-minigame.mjs`, `gallery.mjs`), the locale strings, the icon and the
-feature image.
-
-It does NOT relicense material derived from OpenGame
-(<https://github.com/nexu-io/opengame>, Apache-2.0): the craft rule books under
-`skills/game-mode/references/` were rewritten from its skills and setup docs, and
-`templates/blast-grid.html` reworks the mechanics of its `block-blast`
-template. That material stays Apache-2.0 and carries its provenance
-in `ATTRIBUTION.md`; the upstream text was rewritten for this preset rather than
-copied.
-
-`gallery.mjs` downloads the official library only when the user runs `sync`;
-nothing from that library is redistributed in this package, and every downloaded
-game keeps its own `provenance.json`.
-
-Individual palettes suggest a mood rather than a brand; naming no brand grants any
-trademark licence, and no package here ships third-party art assets.

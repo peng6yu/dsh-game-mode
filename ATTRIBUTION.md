@@ -39,6 +39,21 @@ included - every template draws its shapes at runtime and synthesises its own so
 as an independent, rewritten file in this package's own contract; no upstream source,
 asset or generated art was copied into it.
 
+## Licence scope
+
+MIT covers the DeepSeek Harness integration in this package: the agent preset and
+plugin patches, the `game-mode` skill text, the eleven playable templates, the
+twelve palettes, the seven scripts (`playtest.mjs`, `palette.mjs`, `reskin.mjs`,
+`sprites.mjs`, `trailer.mjs`, `export-minigame.mjs`, `gallery.mjs`), the locale
+strings, the icon and the feature image.
+
+The craft rule books under `skills/game-mode/references/` were rewritten from
+OpenGame's skills and setup docs and stay Apache-2.0; `templates/blast-grid.html`
+reworks the `block-blast` mechanic as an independent file in this preset's own
+contract. `gallery.mjs` downloads the official library only when the user runs
+`sync` - nothing from that library is redistributed here, and every downloaded
+game keeps its own `provenance.json`.
+
 ## Trademarks
 
 OpenGame and OpenMotion are the upstream project's names; they are used here only to
