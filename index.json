@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Game Mode",
+    "zh": "游戏模式"
+  },
+  "description": {
+    "en": "Playable single-file browser games, built by the agent: pick a loop, bind a palette, playtest in headless Chrome, reskin, cut a trailer, export a mini-game.",
+    "zh": "由 agent 亲手做可玩的单文件网页游戏：定循环、绑调色板、无头 Chrome 真跑、换皮、出试玩片、导出小游戏工程。"
+  },
+  "metadata": {
+    "categories": {
+      "games": {
+        "title": {
+          "en": "Games",
+          "zh": "游戏"
+        }
+      }
+    },
+    "sortKeys": {
+      "github_stars": {
+        "title": {
+          "en": "GitHub stars",
+          "zh": "GitHub 星标"
+        },
+        "order": "desc"
+      },
+      "npm_weekly_downloads": {
+        "title": {
+          "en": "npm weekly downloads",
+          "zh": "npm 周下载"
+        },
+        "order": "desc"
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@peng1234/dsh-game-mode",
+      "title": {
+        "en": "Game Mode",
+        "zh": "游戏模式"
+      },
+      "description": {
+        "en": "PTC mode plus a game pass: 11 playable templates across five core loops, 12 palettes, and seven zero-dependency scripts (playtest, palette, reskin, sprites, trailer, export-minigame, gallery).",
+        "zh": "PTC 模式 + 一段做游戏流程：11 个可玩模板覆盖五种核心循环、12 套调色板、7 个零依赖脚本（playtest / palette / reskin / sprites / trailer / export-minigame / gallery）。"
+      },
+      "icon": "icons/dsh-game-mode.svg",
+      "author": "peng6yu",
+      "homepage": "https://github.com/peng6yu/dsh-game-mode#readme",
+      "repository": {
+        "url": "https://github.com/peng6yu/dsh-game-mode"
+      },
+      "metadata": {
+        "category": "games"
+      },
+      "versions": [
+        {
+          "version": "0.1.2",
+          "publishTimestamp": 1797318887,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}
