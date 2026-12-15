@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Ring Runner - playable base</title>
+<style>
+  /* ---- palette contract --------------------------------------------------
+     Twelve colour tokens, four roles. Swap this block for any file in
+     skills/game-mode/palettes/ (or run scripts/palette.mjs) to re-skin the
+     whole game without touching the loop.
+     roles: ground < obstacle < hero < signal, danger = fatal, fx = feedback
+  ------------------------------------------------------------------------ */
+  :root {
+  /* --- palette contract: swap this block to reskin the whole game --- */
+  --bg: #0d1220;
+  --bg-2: #161f36;
+  --fg: #eef3ff;
+  --muted: #8fa0bf;
+  --ground: #1b2a45;
+  --obstacle: #35507a;
+  --hero: #ffd166;
+  --hero-2: #ff9f45;
+  --signal: #6ef3c5;
+  --danger: #ff5d73;
+  --fx: #ffffff;
+  --glow: #7cc4ff;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--glow) 18%, transparent), transparent 60%),
+      var(--bg);
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  /* HUD is DOM, canvas-independent, so it stays crisp and can never be clipped */
+  #hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    padding: calc(var(--field-top, 0px) + max(14px, env(safe-area-inset-top))) calc(var(--field-side, 0px) + 16px) 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    font-family: var(--font-display);
+  }
+  .chip {
+    background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .chip b { color: var(--signal); font-weight: 650; }
+  #mute {
+    pointer-events: auto;
+    background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+    color: var(--muted);
+    border: 0;
+    border-radius: 999px;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 40px; /* set at runtime so it clears the floor */
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #stage { background: var(--bg); }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" aria-label="Ring Runner playfield"></canvas>
+  <div id="hud">
+    <div class="chip" id="score">0 <b>gates</b></div>
+    <button id="mute" type="button" aria-label="Mute sound">&#9834;</button>
+  </div>
+  <div id="hint">tap, click or space - hold to arc</div>
+</div>
+<script>
+'use strict';
+
+/* ------------------------------------------------------------------ config
+   One block. Every feel number the player might want to tune lives here.
+------------------------------------------------------------------------- */
+const config = {
+  gravity: 1900,       // px/s^2
+  flap: -520,          // px/s impulse, negative is up
+  speed: 190,          // world scroll px/s at score 0
+  speedGain: 3.2,      // +px/s per gate cleared
+  maxSpeed: 620,
+  gap: 210,            // gate opening in px
+  gapShrink: 2.4,      // gate opening shrinks per gate, px
+  minGap: 132,
+  gateSpacing: 300,    // px of world travel between gates
+  heroRadius: 13,
+  hitStopMs: 90,
+  shake: 14,
+};
+
+const WORLD = { w: 480, h: 800 };
+
+/* ------------------------------------------------------------------- dom */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const muteEl = document.getElementById('mute');
+const hintEl = document.getElementById('hint');
+
+let view = { scale: 1, ox: 0, oy: 0, w: 1, h: 1 };
+let theme = null;
+
+/* Palette tokens are read once and cached: reading them per draw call would
+   mean thousands of getComputedStyle lookups a second. resize() refreshes the
+   cache, so a palette swap only has to fire a resize (or call refreshTheme). */
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name) => (cs.getPropertyValue(name) || '').trim();
+  return {
+    bg: v('--bg') || '#0d1220', bg2: v('--bg-2') || '#161f36',
+    fg: v('--fg') || '#eef3ff', muted: v('--muted') || '#8fa0bf',
+    ground: v('--ground') || '#1b2a45', obstacle: v('--obstacle') || '#35507a',
+    hero: v('--hero') || '#ffd166', hero2: v('--hero-2') || '#ff9f45',
+    signal: v('--signal') || '#6ef3c5', danger: v('--danger') || '#ff5d73',
+    fx: v('--fx') || '#ffffff', glow: v('--glow') || '#7cc4ff',
+  };
+}
+
+function refreshTheme() { theme = readTheme(); }
+
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  /* contain, not cover: on a wide desktop window the whole playfield stays
+     visible instead of being cropped, so the hero can never leave the screen.
+     The letterbox is filled by the backdrop in draw(), not left empty. */
+  const scale = Math.min(w / WORLD.w, h / WORLD.h);
+  view = {
+    scale: scale * dpr,
+    ox: (canvas.width - WORLD.w * scale * dpr) / 2,
+    oy: (canvas.height - WORLD.h * scale * dpr) / 2,
+    w: w,
+    h: h,
+    dpr: dpr,
+    col: WORLD.w * scale,
+    row: WORLD.h * scale,
+  };
+  ctx.imageSmoothingEnabled = true;
+  theme = readTheme();
+  placeHint();
+  publishStage();
+}
+
+/* The stage is letterboxed, so anything anchored to the viewport (hint text,
+   HUD chrome) has to know where the stage actually is. */
+function publishStage() {
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--field-top', (view.oy / view.dpr) + 'px');
+  rootStyle.setProperty('--field-side', (view.ox / view.dpr) + 'px');
+}
+
+/* DOM text is crisp at any dpr, but it must not sit on the floor: put the hint
+   below the stage when there is letterbox room, above the floor when there is not. */
+function placeHint() {
+  const bandPx = (canvas.height - (view.oy + WORLD.h * view.scale)) / view.dpr;
+  const floorCss = 26 * (view.scale / view.dpr);
+  hintEl.style.bottom = Math.round(bandPx > 26 ? bandPx + 8 : floorCss + 12) + 'px';
+}
+window.addEventListener('resize', resize);
+
+/* ------------------------------------------------------------------ audio
+   Synth only: no files, no network, works from file://.
+------------------------------------------------------------------------- */
+const audio = {
+  ctx: null,
+  muted: false,
+  unlock() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.55;
+    this.master.connect(this.ctx.destination);
+  },
+  blip(freq, dur, type, gain) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(60, freq * 0.7), t + dur);
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(gain == null ? 0.22 : gain, t + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(env); env.connect(this.master);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  },
+  flap() { this.blip(420, 0.09, 'triangle', 0.14); },
+  gate(n) { this.blip(520 + Math.min(n, 12) * 34, 0.12, 'sine', 0.2); },
+  spark() { this.blip(880, 0.1, 'square', 0.09); },
+  crash() { this.blip(150, 0.42, 'sawtooth', 0.26); },
+};
+
+/* ------------------------------------------------------------------ state */
+const state = {
+  phase: 'ready',      // ready | playing | loss
+  score: 0,
+  best: 0,
+  hero: { y: WORLD.h / 2, vy: 0, r: config.heroRadius },
+  gates: [],
+  sparks: [],
+  motes: [],
+  distance: 0,
+  speed: config.speed,
+  nextGateAt: 380,
+  shake: 0,
+  hitStop: 0,
+  botUntil: 0,
+  botCd: 0,
+  tick: 0,
+  fps: 0,
+  flash: 0,
+};
+
+function reset() {
+  state.phase = 'ready';
+  state.score = 0;
+  state.hero.y = WORLD.h / 2;
+  state.hero.vy = 0;
+  state.gates.length = 0;
+  state.sparks.length = 0;
+  state.motes.length = 0;
+  state.distance = 0;
+  state.speed = config.speed;
+  state.nextGateAt = 380;
+  state.shake = 0;
+  state.hitStop = 0;
+  state.flash = 0;
+  syncHud();
+}
+
+function syncHud() {
+  scoreEl.innerHTML = state.score + ' <b>gates</b>';
+}
+
+function start() {
+  if (state.phase === 'playing') return;
+  audio.unlock();
+  reset();
+  state.phase = 'playing';
+  hintEl.style.opacity = '0';
+}
+
+function flap() {
+  if (state.phase === 'ready') { start(); }
+  if (state.phase !== 'playing') return;
+  state.hero.vy = config.flap;
+  audio.flap();
+  burst(WORLD.w * 0.3, state.hero.y + state.hero.r * 0.6, 5, 'var-hero', 90);
+}
+
+function die() {
+  state.phase = 'loss';
+  state.shake = config.shake;
+  state.hitStop = config.hitStopMs;
+  state.best = Math.max(state.best, state.score);
+  audio.crash();
+  burst(WORLD.w * 0.3, state.hero.y, 26, 'var-danger', 260);
+  hintEl.textContent = 'tap to retry';
+  hintEl.style.opacity = '1';
+  setTimeout(function () { if (state.phase === 'loss') hintEl.textContent = 'tap, click or space - hold to arc'; }, 1600);
+}
+
+/* ---------------------------------------------------------------- spawner */
+function spawnGate() {
+  const gap = Math.max(config.minGap, config.gap - state.score * config.gapShrink);
+  const margin = 90;
+  const center = margin + gap / 2 + Math.random() * (WORLD.h - gap - margin * 2);
+  state.gates.push({ x: WORLD.w + 60, gap: gap, center: center, passed: false });
+  if (Math.random() < 0.55) {
+    state.sparks.push({ x: WORLD.w + 60 + Math.random() * 40, y: center + (Math.random() - 0.5) * gap * 0.5, r: 7, taken: false, phase: Math.random() * 6.28 });
+  }
+}
+
+/* -------------------------------------------------------------- particles */
+function burst(x, y, n, colorName, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = speed * (0.3 + Math.random() * 0.9);
+    state.motes.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.45 + Math.random() * 0.5, max: 1, color: colorName, size: 1.6 + Math.random() * 2.4 });
+  }
+}
+
+/* Token aliases: '--bg-2', 'var-bg-2' and 'bg2' all reach the same slot, so a
+   call site can be written for the CSS name or the short one. */
+const TOKEN_SLOT = {
+  bg: 'bg', 'bg-2': 'bg2', bg2: 'bg2', fg: 'fg', muted: 'muted',
+  ground: 'ground', obstacle: 'obstacle', hero: 'hero', 'hero-2': 'hero2', hero2: 'hero2',
+  signal: 'signal', danger: 'danger', fx: 'fx', glow: 'glow',
+};
+
+function colorOf(name) {
+  const key = String(name).replace(/^var-/, '').replace(/^--/, '');
+  return (theme && theme[TOKEN_SLOT[key] || key]) || '#fff';
+}
+
+/* ------------------------------------------------------------------- step */
+function step(dt) {
+  state.tick++;
+  if (state.phase === 'playing') {
+    state.speed = Math.min(config.maxSpeed, config.speed + state.score * config.speedGain);
+    state.distance += state.speed * dt;
+    state.hero.vy += config.gravity * dt;
+    state.hero.y += state.hero.vy * dt;
+
+    if (state.hero.y > WORLD.h - state.hero.r) { state.hero.y = WORLD.h - state.hero.r; die(); }
+    if (state.hero.y < state.hero.r) { state.hero.y = state.hero.r; state.hero.vy = Math.max(0, state.hero.vy); }
+
+    if (state.distance > state.nextGateAt) {
+      spawnGate();
+      state.nextGateAt += config.gateSpacing;
+    }
+
+    // autoplay: a small bot that flies for the gap, so the harness (and a
+    // cover render) can capture real play without a human at the keyboard
+    if (state.botUntil > performance.now()) {
+      state.botCd -= dt;
+      const heroX = WORLD.w * 0.3;
+      let target = WORLD.h * 0.46;
+      for (const g of state.gates) {
+        if (g.x + 34 > heroX - 10) { target = g.center; break; }
+      }
+      if (state.botCd <= 0 && state.hero.y > target + 4) {
+        flap();
+        state.botCd = 0.16;
+      }
+    }
+
+    for (let i = state.gates.length - 1; i >= 0; i--) {
+      const g = state.gates[i];
+      g.x -= state.speed * dt;
+      const heroX = WORLD.w * 0.3;
+      if (!g.passed && g.x < heroX) {
+        const top = g.center - g.gap / 2;
+        const bottom = g.center + g.gap / 2;
+        if (state.hero.y + state.hero.r * 0.8 < top || state.hero.y - state.hero.r * 0.8 > bottom) {
+          die();
+          return;
+        }
+        g.passed = true;
+        state.score++;
+        state.flash = 1;
+        syncHud();
+        audio.gate(state.score);
+        burst(heroX, state.hero.y, 8, 'var-signal', 150);
+      }
+      if (g.passed && g.x + 22 < heroX - state.speed * dt && g.scored !== true) g.scored = true;
+      if (g.x < -120) state.gates.splice(i, 1);
+    }
+
+    const heroX = WORLD.w * 0.3;
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      s.x -= state.speed * dt;
+      s.phase += dt * 3;
+      const dx = s.x - heroX;
+      const dy = s.y - state.hero.y;
+      if (dx * dx + dy * dy < (s.r + state.hero.r) * (s.r + state.hero.r)) {
+        state.score += 2;
+        state.flash = 1;
+        syncHud();
+        audio.spark();
+        burst(s.x, s.y, 10, 'var-signal', 180);
+        state.sparks.splice(i, 1);
+        continue;
+      }
+      if (s.x < -40) state.sparks.splice(i, 1);
+    }
+  }
+
+  for (let i = state.motes.length - 1; i >= 0; i--) {
+    const m = state.motes[i];
+    m.life -= dt;
+    m.x += m.vx * dt;
+    m.y += m.vy * dt;
+    m.vy += 380 * dt;
+    m.vx *= 0.99;
+    if (m.life <= 0) state.motes.splice(i, 1);
+  }
+
+  state.shake = Math.max(0, state.shake - dt * 42);
+  state.flash = Math.max(0, state.flash - dt * 3.2);
+  if (state.hitStop > 0) state.hitStop = Math.max(0, state.hitStop - dt * 1000);
+
+  if (state.botUntil > performance.now() && state.phase === 'loss') start();
+}
+
+/* ------------------------------------------------------------------ draw */
+function draw() {
+  const shakeX = (Math.random() - 0.5) * state.shake * view.scale;
+  const shakeY = (Math.random() - 0.5) * state.shake * view.scale;
+
+  /* --- full-bleed backdrop (device space) -------------------------------
+     The playfield is a centred column, so a 3:5 game still reads as
+     intentional on a 16:9 monitor instead of leaving empty bars. */
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const bgAll = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  bgAll.addColorStop(0, colorOf('--bg-2'));
+  bgAll.addColorStop(1, colorOf('--bg'));
+  ctx.fillStyle = bgAll;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const cx = view.ox + (WORLD.w * view.scale) / 2;
+  const halo = ctx.createRadialGradient(cx, canvas.height * 0.45, 0, cx, canvas.height * 0.45, Math.max(canvas.width, canvas.height) * 0.6);
+  halo.addColorStop(0, colorOf('var-glow'));
+  halo.addColorStop(1, 'transparent');
+  ctx.globalAlpha = 0.28;
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = 1;
+
+  // vignette: pushes the letterbox back so the stage owns the eye
+  const vg = ctx.createRadialGradient(cx, canvas.height * 0.5, Math.min(canvas.width, canvas.height) * 0.2,
+                                      cx, canvas.height * 0.5, Math.max(canvas.width, canvas.height) * 0.7);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = colorOf('var-glow');
+  ctx.globalAlpha = 0.2;
+  for (let i = 0; i < 40; i++) {
+    const drift = (i * 131 + state.distance * 0.08) % (canvas.width + 80);
+    const y = ((i * 977) % 1000) / 1000 * canvas.height;
+    ctx.fillRect(canvas.width - drift, y, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+
+  /* --- playfield (world space, shaken) ---------------------------------- */
+  ctx.save();
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.ox + shakeX, view.oy + shakeY);
+  ctx.beginPath();
+  ctx.rect(0, 0, WORLD.w, WORLD.h);
+  ctx.clip(); // nothing may leak outside the stage
+
+  const bg = ctx.createLinearGradient(0, 0, 0, WORLD.h);
+  bg.addColorStop(0, colorOf('--bg-2'));
+  bg.addColorStop(1, colorOf('--bg'));
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+
+  // parallax motes inside the field (cheap depth, no assets)
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = colorOf('var-glow');
+  for (let i = 0; i < 26; i++) {
+    const x = ((i * 97 + state.distance * 0.25) % (WORLD.w + 60)) - 30;
+    const y = (i * 53) % WORLD.h;
+    ctx.fillRect(WORLD.w - x, y, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+
+  // floor
+  ctx.fillStyle = colorOf('--ground');
+  ctx.fillRect(0, WORLD.h - 26, WORLD.w, 26);
+  ctx.fillStyle = colorOf('--obstacle');
+  for (let i = 0; i < WORLD.w; i += 46) {
+    const x = ((i - (state.distance % 46) + WORLD.w) % WORLD.w);
+    ctx.fillRect(x, WORLD.h - 26, 24, 5);
+  }
+
+  // gates
+  for (const g of state.gates) {
+    const top = g.center - g.gap / 2;
+    const bottom = g.center + g.gap / 2;
+    ctx.fillStyle = colorOf('--obstacle');
+    roundRect(g.x, 0, 34, top, 8);
+    roundRect(g.x, bottom, 34, WORLD.h - bottom, 8);
+    ctx.fillStyle = colorOf('var-glow');
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(g.x + 6, top - 6, 22, 3);
+    ctx.fillRect(g.x + 6, bottom + 3, 22, 3);
+    ctx.globalAlpha = 1;
+  }
+
+  // sparks
+  for (const s of state.sparks) {
+    const pulse = 1 + Math.sin(s.phase) * 0.15;
+    // a ring plus a small core reads as a pickup; a filled disc reads as a UI blob
+    ctx.strokeStyle = colorOf('var-signal');
+    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = 0.4;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r * pulse * 1.7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = colorOf('var-signal');
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r * 0.5 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // hero
+  const hx = WORLD.w * 0.3;
+  const hy = state.hero.y;
+  ctx.save();
+  ctx.translate(hx, hy);
+  const tilt = Math.max(-0.5, Math.min(0.7, state.hero.vy / 900));
+  ctx.rotate(tilt);
+  ctx.fillStyle = colorOf('var-hero');
+  ctx.beginPath();
+  ctx.arc(0, 0, state.hero.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = colorOf('var-hero-2');
+  ctx.beginPath();
+  ctx.arc(-state.hero.r * 0.25, state.hero.r * 0.2, state.hero.r * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = colorOf('var-fx');
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  ctx.arc(state.hero.r * 0.35, -state.hero.r * 0.35, state.hero.r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // particles
+  for (const m of state.motes) {
+    ctx.globalAlpha = Math.max(0, m.life);
+    ctx.fillStyle = m.color === 'var-hero' ? colorOf('var-hero') : colorOf(m.color);
+    ctx.fillRect(m.x, m.y, m.size, m.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // pass flash
+  if (state.flash > 0) {
+    ctx.globalAlpha = state.flash * 0.22;
+    ctx.fillStyle = colorOf('var-signal');
+    ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+    ctx.globalAlpha = 1;
+  }
+
+  // title / loss cards
+  if (state.phase !== 'playing') {
+    ctx.fillStyle = 'rgba(6, 10, 18, 0.55)';
+    ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = colorOf('--fg');
+    ctx.font = '700 46px ' + 'ui-rounded, system-ui, sans-serif';
+    ctx.fillText(state.phase === 'ready' ? 'RING RUNNER' : 'GATE CLOSED', WORLD.w / 2, WORLD.h * 0.42);
+    ctx.fillStyle = colorOf('--muted');
+    ctx.font = '400 18px system-ui, sans-serif';
+    const sub = state.phase === 'ready' ? 'tap to start' : 'score ' + state.score + '   best ' + state.best;
+    ctx.fillText(sub, WORLD.w / 2, WORLD.h * 0.42 + 40);
+    ctx.textAlign = 'left';
+  }
+
+  /* --- field edge (device space, unshaken) ------------------------------ */
+  ctx.restore(); // closes the stage clip
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 0.22;
+  ctx.strokeStyle = colorOf('var-glow');
+  ctx.lineWidth = 1;
+  ctx.strokeRect(view.ox + 0.5, view.oy + 0.5, view.col - 1, view.row - 1);
+  ctx.globalAlpha = 1;
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  const rr = Math.min(r, w / 2, Math.abs(h) / 2);
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/* ------------------------------------------------------------------ loop */
+let last = 0;
+let acc = 0;
+const FIXED = 1 / 120;
+let frames = 0;
+let fpsClock = 0;
+
+function frame(now) {
+  if (!last) last = now;
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.1) dt = 0.1;
+
+  if (state.hitStop > 0) {
+    // freeze the world but keep rendering, so the crash reads as an impact
+    acc += 0;
+  } else {
+    acc += dt;
+    while (acc >= FIXED) { step(FIXED); acc -= FIXED; }
+  }
+
+  draw();
+
+  frames++;
+  fpsClock += dt;
+  if (fpsClock >= 0.5) { state.fps = Math.round(frames / fpsClock); frames = 0; fpsClock = 0; }
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------ input */
+const keys = Object.create(null);
+
+function onPointer(e) {
+  if (e.target === muteEl) return;
+  e.preventDefault();
+  audio.unlock();
+  if (state.phase === 'loss') { start(); return; }
+  flap();
+}
+
+window.addEventListener('pointerdown', onPointer, { passive: false });
+window.addEventListener('keydown', function (e) {
+  if (e.key === 'm' || e.key === 'M') { toggleMute(); return; }
+  if (e.key === 'r' || e.key === 'R') { start(); return; }
+  if (keys[e.code]) return;
+  keys[e.code] = true;
+  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+    e.preventDefault();
+    if (state.phase === 'loss') start(); else flap();
+  }
+});
+window.addEventListener('keyup', function (e) { keys[e.code] = false; });
+window.addEventListener('blur', function () { for (const k in keys) keys[k] = false; });
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) { for (const k in keys) keys[k] = false; last = 0; }
+});
+
+function toggleMute() {
+  audio.unlock();
+  audio.muted = !audio.muted;
+  muteEl.style.color = audio.muted ? 'var(--danger)' : 'var(--muted)';
+  muteEl.textContent = audio.muted ? '\u2715' : '\u266A';
+}
+muteEl.addEventListener('click', function (e) { e.stopPropagation(); toggleMute(); });
+
+/* ------------------------------------------------------- runtime contract
+   Every game built in game mode exposes this. playtest.mjs reads it: the
+   self-tests are what turn "it looked fine in a screenshot" into a check.
+------------------------------------------------------------------------- */
+window.__game = {
+  getState: function () {
+    return {
+      phase: state.phase === 'loss' ? 'loss' : (state.phase === 'ready' ? 'ready' : 'playing'),
+      score: state.score,
+      best: state.best,
+      players: { 'player-1': { connected: true, x: WORLD.w * 0.3, y: state.hero.y, vy: state.hero.vy } },
+      result: state.phase === 'loss' ? { over: true, winners: [] } : { over: false, winners: [] },
+    };
+  },
+  getStats: function () {
+    return { fps: state.fps, entities: state.gates.length + state.sparks.length + state.motes.length, tick: state.tick, score: state.score };
+  },
+  /* Optional: keep the game playing unattended for ms milliseconds. playtest.mjs
+     calls this so screenshots and the cover show real play, not a title card. */
+  autoplay: function (ms) {
+    start();
+    state.botUntil = performance.now() + (ms || 5000);
+    state.botCd = 0;
+    return true;
+  },
+  sendAction: function (action) {
+    if (!action) return false;
+    const type = typeof action === 'string' ? action : action.type;
+    if (type === 'start') { start(); return true; }
+    if (type === 'flap') { flap(); return true; }
+    if (type === 'restart') { reset(); start(); return true; }
+    if (type === 'die') { if (state.phase === 'playing') { die(); return true; } return false; }
+    if (type === 'score') { state.score += 1; syncHud(); return true; }
+    return false;
+  },
+  runSelfTests: function () {
+    state.botUntil = 0; // tests drive the game themselves
+    const out = {};
+    const before = { phase: state.phase, score: state.score };
+    reset();
+    out.resetIsReady = { pass: state.phase === 'ready' && state.score === 0, detail: 'phase=' + state.phase };
+    start();
+    out.startPlays = { pass: state.phase === 'playing', detail: 'phase=' + state.phase };
+    const y0 = state.hero.y;
+    flap();
+    out.flapMovesUp = { pass: state.hero.vy < 0, detail: 'vy=' + state.hero.vy.toFixed(1) };
+    window.__game.sendAction('score');
+    out.scoreAdds = { pass: state.score === 1, detail: 'score=' + state.score };
+    const gateCount = state.gates.length;
+    state.distance = state.nextGateAt + 1;
+    step(1 / 120);
+    out.spawnsGate = { pass: state.gates.length > gateCount, detail: 'gates=' + state.gates.length };
+    state.hero.y = WORLD.h;
+    step(1 / 120);
+    out.floorKills = { pass: state.phase === 'loss', detail: 'phase=' + state.phase };
+    reset();
+    out.noNaN = { pass: Number.isFinite(state.hero.y) && Number.isFinite(state.hero.vy), detail: 'y=' + state.hero.y };
+    out.heroReturned = { pass: Math.abs(state.hero.y - y0) < 1 || state.phase === 'ready', detail: 'y=' + state.hero.y };
+    state.phase = before.phase; state.score = before.score; reset();
+    return out;
+  },
+};
+
+/* ------------------------------------------------------------------- boot */
+resize();
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

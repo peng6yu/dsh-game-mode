@@ -1,0 +1,20 @@
+/* midnight-arcade - cool navy night, warm player against blue geometry.
+   Use for: arcade action, flappy/one-button, space.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #0d1220;
+  --bg-2: #161f36;
+  --fg: #eef3ff;
+  --muted: #8fa0bf;
+  --ground: #1b2a45;
+  --obstacle: #35507a;
+  --hero: #ffd166;
+  --hero-2: #ff9f45;
+  --signal: #6ef3c5;
+  --danger: #ff5d73;
+  --fx: #ffffff;
+  --glow: #7cc4ff;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

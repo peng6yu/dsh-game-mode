@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Game Mode",
+    "description": "Adds a Game mode to the composer's agent-preset picker: PTC mode plus a game pass - the agent picks the loop, the look and the difficulty itself (it will not make you choose), binds a 14-token palette, builds one self-contained HTML game you can open by double-clicking, and then actually plays it in headless Chrome before handing it over. Ships 11 playable templates across all five loop engines, 12 palettes, and seven scripts: playtest, palette, reskin, sprites, trailer, mini-game export and gallery - which pulls the 475 published OpenGame templates (Apache-2.0, multi-file, 3D included) into a local library you can browse, play and export for remixing.",
+    "detail": "docs/DETAIL.md"
+  }
+}

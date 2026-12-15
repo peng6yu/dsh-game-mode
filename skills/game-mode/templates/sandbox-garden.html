@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lantern Garden</title>
+<style>
+  :root {
+    /* --- palette contract: swap this block with scripts/palette.mjs --- */
+    --bg: #0b0f1a;
+    --bg-2: #131a2c;
+    --fg: #eef2ff;
+    --muted: #9aa7c7;
+    --ground: #1d2740;
+    --obstacle: #35507a;
+    --hero: #ffd166;
+    --hero-2: #4cc9f0;
+    --signal: #7ef0c0;
+    --danger: #ff6b6b;
+    --fx: #ffffff;
+    --glow: #4cc9f0;
+    --font-display: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    --font-body: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    overflow: hidden; font-family: var(--font-body);
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #hud {
+    position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 8px; justify-content: center;
+    padding: calc(var(--field-top, 0px) + max(12px, env(safe-area-inset-top))) 12px 0; pointer-events: none;
+  }
+  .chip {
+    background: rgba(8, 12, 22, .62); border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 650;
+    letter-spacing: .05em; display: flex; gap: 6px; align-items: baseline;
+  }
+  .chip b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .chip span { font-size: 9px; letter-spacing: .14em; color: var(--muted); text-transform: uppercase; }
+  #hint {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 26px);
+    font-size: 12px; color: var(--muted); letter-spacing: .03em; text-align: center;
+    pointer-events: none; max-width: 32ch; line-height: 1.4;
+    background: rgba(8, 12, 22, .55); border-radius: 12px; padding: 6px 12px;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="A sandbox garden"></canvas>
+<div id="hud">
+  <div class="chip"><span>Plants</span><b id="plants">0</b></div>
+  <div class="chip"><span>Species</span><b id="species">0/3</b></div>
+  <div class="chip"><span>Time</span><b id="clock">Day</b></div>
+</div>
+<div id="hint">Tap the soil to plant. Drag the lantern to bend the light.</div>
+<script>
+'use strict';
+const stage = document.getElementById('stage');
+const ctx = stage.getContext('2d');
+const el = {
+  plants: document.getElementById('plants'),
+  species: document.getElementById('species'),
+  clock: document.getElementById('clock'),
+  hint: document.getElementById('hint'),
+};
+
+var WORLD = { w: 480, h: 800 };
+var SOIL = { y: 566, h: WORLD.h - 566 };
+var config = {
+  growTime: 3.6,
+  maxPlants: 18,
+  dayLength: 26,
+  lanternY: 380,
+  bend: 74,
+};
+
+var TOKEN_SLOT = {
+  bg: '--bg', bg2: '--bg-2', fg: '--fg', muted: '--muted', ground: '--ground',
+  obstacle: '--obstacle', hero: '--hero', hero2: '--hero-2', signal: '--signal',
+  danger: '--danger', fx: '--fx', glow: '--glow',
+};
+var TOKENS = Object.keys(TOKEN_SLOT);
+var theme = {};
+function colorOf(name) {
+  var key = String(name).replace(/^var-/, '').replace(/^--/, '');
+  key = key.replace('bg-2', 'bg2').replace('hero-2', 'hero2');
+  return theme[key] || theme.fx;
+}
+function readTheme() {
+  var cs = getComputedStyle(document.documentElement);
+  for (var i = 0; i < TOKENS.length; i++) {
+    var v = cs.getPropertyValue(TOKEN_SLOT[TOKENS[i]]).trim();
+    theme[TOKENS[i]] = v || '#ffffff';
+  }
+}
+
+function hexToRgb(color) {
+  var str = String(color).trim();
+  var m = str.match(/^rgba?\(([^)]+)\)$/);
+  if (m) {
+    var parts = m[1].split(',').map(function (v) { return parseFloat(v); });
+    return { r: parts[0] || 0, g: parts[1] || 0, b: parts[2] || 0 };
+  }
+  var h = str.replace('#', '');
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  var n = parseInt(h, 16);
+  if (!isFinite(n)) return { r: 255, g: 255, b: 255 };
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function mix(a, b, t) {
+  var A = hexToRgb(a), B = hexToRgb(b);
+  return 'rgb(' + Math.round(A.r + (B.r - A.r) * t) + ',' + Math.round(A.g + (B.g - A.g) * t) + ',' + Math.round(A.b + (B.b - A.b) * t) + ')';
+}
+function withAlpha(hex, a) {
+  var c = hexToRgb(hex);
+  return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + a + ')';
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function rand(a, b) { return a + Math.random() * (b - a); }
+
+function speciesFor(x) {
+  if (x < 168) return 0;
+  if (x < 322) return 1;
+  return 2;
+}
+var SPECIES = [
+  { name: 'fern', token: '--signal', height: 96, leaves: 7 },
+  { name: 'bloom', token: '--hero', height: 128, leaves: 4 },
+  { name: 'cactus', token: '--hero-2', height: 74, leaves: 3 },
+];
+
+var view = { scale: 1, ox: 0, oy: 0, dpr: 1, w: 0, h: 0 };
+var state = {
+  phase: 'sandbox',
+  plants: [],
+  seen: [false, false, false],
+  day: 0.18,
+  lantern: { x: 240, y: config.lanternY, dragging: false },
+  flies: [],
+  motes: [],
+  butterflies: [],
+  t: 0,
+  tick: 0,
+  botAt: 0,
+  botUntil: 0,
+};
+
+function seedMotes() {
+  state.motes = [];
+  for (var i = 0; i < 44; i++) {
+    state.motes.push({ x: (i * 137.5) % WORLD.w, y: 120 + ((i * 271.3) % 640), r: rand(0.6, 1.8), v: rand(3, 12), p: Math.random() * 6.28 });
+  }
+  state.flies = [];
+  for (var j = 0; j < 24; j++) {
+    state.flies.push({ x: rand(20, WORLD.w - 20), y: rand(SOIL.y - 300, SOIL.y + 120), p: Math.random() * 6.28, s: rand(0.5, 1.3) });
+  }
+  state.butterflies = [];
+}
+
+function plant(x, y) {
+  if (state.plants.length >= config.maxPlants) return false;
+  var px = clamp(x, 26, WORLD.w - 26);
+  var sp = speciesFor(px);
+  state.plants.push({ x: px, y: SOIL.y + rand(2, 12), g: 0, sp: sp, seed: Math.random() * 100, sway: rand(0.7, 1.3), bloom: 0 });
+  state.seen[sp] = true;
+  return true;
+}
+
+function reset() {
+  state.plants = [];
+  state.seen = [false, false, false];
+  state.day = 0.18;
+  state.lantern.x = WORLD.w / 2;
+  seedMotes();
+  syncHud();
+}
+
+function syncHud() {
+  el.plants.textContent = String(state.plants.length);
+  var n = state.seen.filter(Boolean).length;
+  el.species.textContent = n + '/3';
+  var d = state.day;
+  el.clock.textContent = d > 0.72 || d < 0.14 ? 'Night' : d > 0.6 || d < 0.26 ? 'Dusk' : 'Day';
+}
+
+function update(dt) {
+  state.t += dt;
+  state.day = (state.day + dt / config.dayLength) % 1;
+  for (var i = 0; i < state.plants.length; i++) {
+    var p = state.plants[i];
+    if (p.g < 1) p.g = Math.min(1, p.g + dt / config.growTime);
+    if (p.g > 0.86) p.bloom = Math.min(1, p.bloom + dt * 0.8);
+  }
+  for (var m = 0; m < state.motes.length; m++) {
+    var mo = state.motes[m];
+    mo.y -= mo.v * dt;
+    mo.p += dt;
+    if (mo.y < 90) { mo.y = SOIL.y + 60; mo.x = rand(0, WORLD.w); }
+  }
+  if (state.phase === 'sandbox') {
+    for (var f = 0; f < state.flies.length; f++) {
+      var fl = state.flies[f];
+      fl.p += dt * fl.s;
+      var tx = state.lantern.x + Math.cos(fl.p) * (60 + (f % 5) * 26);
+      var ty = state.lantern.y + Math.sin(fl.p * 1.3) * (40 + (f % 3) * 22);
+      fl.x += (tx - fl.x) * dt * 0.9;
+      fl.y += (ty - fl.y) * dt * 0.9;
+    }
+  }
+  var want = 0;
+  for (var b = 0; b < state.plants.length; b++) if (state.plants[b].sp === 1 && state.plants[b].g > 0.7) want++;
+  want = Math.min(6, want);
+  while (state.butterflies.length < want) {
+    state.butterflies.push({ x: rand(30, WORLD.w - 30), y: rand(360, SOIL.y - 40), p: Math.random() * 6.28, s: rand(0.6, 1.2), hue: Math.random() < 0.5 ? '--signal' : '--hero' });
+  }
+  while (state.butterflies.length > want) state.butterflies.pop();
+  for (var k = 0; k < state.butterflies.length; k++) {
+    var bt = state.butterflies[k];
+    bt.p += dt * bt.s;
+    bt.x += Math.cos(bt.p * 1.7) * dt * 46;
+    bt.y += Math.sin(bt.p) * dt * 34;
+    bt.x = clamp(bt.x, 18, WORLD.w - 18);
+    bt.y = clamp(bt.y, 240, SOIL.y - 24);
+  }
+  state.tick++;
+}
+
+function nightAmount() {
+  var d = state.day;
+  var dist = Math.min(Math.abs(d - 0.5), 1 - Math.abs(d - 0.5));
+  return clamp((dist - 0.28) / 0.22, 0, 1);
+}
+
+
+function bendOf(p) {
+  var dx = state.lantern.x - p.x;
+  return clamp(dx / WORLD.w, -1, 1) * config.bend * p.g;
+}
+
+function roundRect(c, x, y, w, h, r) {
+  var rr = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + rr, y);
+  c.arcTo(x + w, y, x + w, y + h, rr);
+  c.arcTo(x + w, y + h, x, y + h, rr);
+  c.arcTo(x, y + h, x, y, rr);
+  c.arcTo(x, y, x + w, y, rr);
+  c.closePath();
+}
+
+function drawSky() {
+  var night = nightAmount();
+  var dayTop = mix(colorOf('--bg-2'), colorOf('--hero-2'), 0.22);
+  var top = mix(dayTop, colorOf('--bg'), night);
+  var bottom = mix(colorOf('--bg-2'), colorOf('--ground'), 0.5 + night * 0.14);
+  var g = ctx.createLinearGradient(0, 0, 0, SOIL.y + 40);
+  g.addColorStop(0, top);
+  g.addColorStop(0.62, bottom);
+  g.addColorStop(1, mix(colorOf('--ground'), colorOf('--bg-2'), 0.35));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, WORLD.w, SOIL.y + 40);
+
+  if (night > 0.05) {
+    for (var i = 0; i < 46; i++) {
+      var sx = (i * 97.7) % WORLD.w;
+      var sy = 40 + ((i * 53.3) % 300);
+      var tw = 0.35 + 0.65 * Math.abs(Math.sin(state.t * 0.8 + i));
+      ctx.fillStyle = colorOf('--fx');
+      ctx.globalAlpha = night * tw * 0.7;
+      ctx.fillRect(sx, sy, 1.6, 1.6);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  var sunX = 90 + ((state.day * 2.4) % 1) * 300;
+  var sunY = 150 - Math.sin(Math.min(1, state.day * 2) * Math.PI) * 60;
+  if (night < 0.6) {
+    ctx.fillStyle = colorOf('--hero');
+    ctx.globalAlpha = 0.16 * (1 - night);
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.7 * (1 - night);
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.fillStyle = colorOf('--fx');
+    ctx.globalAlpha = 0.14;
+    ctx.beginPath();
+    ctx.arc(360, 120, 60, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.arc(360, 120, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  var hillFar = mix(colorOf('--obstacle'), colorOf('--bg'), 0.4);
+  ctx.fillStyle = hillFar;
+  ctx.globalAlpha = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-20, SOIL.y);
+  ctx.quadraticCurveTo(120, 380, 250, SOIL.y);
+  ctx.quadraticCurveTo(380, 330, 520, SOIL.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  var hillNear = mix(colorOf('--ground'), colorOf('--obstacle'), 0.5);
+  ctx.fillStyle = hillNear;
+  ctx.beginPath();
+  ctx.moveTo(-20, SOIL.y + 10);
+  ctx.quadraticCurveTo(180, 430, 360, SOIL.y + 10);
+  ctx.quadraticCurveTo(430, 470, 520, SOIL.y + 10);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawSoil() {
+  var g = ctx.createLinearGradient(0, SOIL.y - 30, 0, WORLD.h);
+  g.addColorStop(0, colorOf('--ground'));
+  g.addColorStop(1, mix(colorOf('--ground'), '#000000', 0.35));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, SOIL.y - 20, WORLD.w, SOIL.h + 20);
+
+  ctx.fillStyle = colorOf('--bg');
+  ctx.globalAlpha = 0.28;
+  ctx.fillRect(0, SOIL.y - 4, WORLD.w, 10);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = colorOf('--signal');
+  ctx.globalAlpha = 0.16;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (var x = -10; x < WORLD.w + 10; x += 14) {
+    var y = SOIL.y - 18 + Math.sin(x * 0.09) * 3;
+    if (x === -10) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  for (var i = 0; i < 30; i++) {
+    var sx = (i * 71.3) % WORLD.w;
+    var sy = SOIL.y + 8 + ((i * 37.7) % (SOIL.h - 20));
+    ctx.fillStyle = colorOf('--fx');
+    ctx.globalAlpha = 0.05;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.4 + (i % 3) * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPlant(p) {
+  var spec = SPECIES[p.sp];
+  var base = colorOf(spec.token);
+  var h = spec.height * (0.16 + p.g * 0.84);
+  var bend = bendOf(p);
+  var sway = Math.sin(state.t * 1.6 * p.sway + p.seed) * 3.4 * p.g;
+  var tipX = p.x + bend + sway;
+  var tipY = p.y - h;
+  var midX = p.x + (bend + sway) * 0.35;
+  var midY = p.y - h * 0.55;
+
+  ctx.strokeStyle = base;
+  ctx.globalAlpha = 0.92;
+  ctx.lineWidth = p.sp === 2 ? 9 : 4.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y);
+  ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  if (p.sp === 0) {
+    for (var i = 0; i < spec.leaves; i++) {
+      var t = 0.24 + (i / spec.leaves) * 0.7;
+      var lx = p.x + (bend + sway) * t * 0.9;
+      var ly = p.y - h * t;
+      var dir = i % 2 === 0 ? 1 : -1;
+      var len = (18 + (i % 3) * 5) * p.g;
+      ctx.strokeStyle = base;
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.quadraticCurveTo(lx + dir * len * 0.7, ly - 8, lx + dir * len, ly - 2 + Math.sin(state.t * 2 + i) * 1.6);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  } else if (p.sp === 1) {
+    for (var j = 0; j < spec.leaves; j++) {
+      var jt = 0.3 + j * 0.15;
+      var jx = p.x + (bend + sway) * jt * 0.9;
+      var jy = p.y - h * jt;
+      var jd = j % 2 === 0 ? 1 : -1;
+      ctx.fillStyle = mix(base, colorOf('--signal'), 0.45);
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.ellipse(jx + jd * 9 * p.g, jy, 10 * p.g, 5 * p.g, jd * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (p.bloom > 0.05) {
+      var pr = 13 * p.bloom;
+      ctx.fillStyle = base;
+      ctx.globalAlpha = 0.8;
+      for (var k = 0; k < 5; k++) {
+        var a = (k / 5) * Math.PI * 2 + Math.sin(state.t + p.seed) * 0.06;
+        ctx.beginPath();
+        ctx.ellipse(tipX + Math.cos(a) * pr * 0.7, tipY + Math.sin(a) * pr * 0.7, pr * 0.62, pr * 0.42, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = colorOf('--fx');
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, pr * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  } else {
+    for (var c = 0; c < 2; c++) {
+      var ct = 0.42 + c * 0.26;
+      var cx = p.x + (bend + sway) * ct * 0.8;
+      var cy = p.y - h * ct;
+      var side = c === 0 ? -1 : 1;
+      var reach = 15 + c * 4;
+      ctx.strokeStyle = base;
+      ctx.globalAlpha = 0.78;
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + side * reach, cy - 4);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + side * reach, cy - 4);
+      ctx.lineTo(cx + side * reach, cy - 22 - c * 5);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    if (p.bloom > 0.2) {
+      ctx.fillStyle = colorOf('--hero');
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY - 4, 5 * p.bloom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  ctx.fillStyle = base;
+  ctx.globalAlpha = 0.22 * (1 - p.g * 0.5);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 2, 12 * p.g + 5, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+
+
+function drawLantern() {
+  var lx = state.lantern.x;
+  var ly = state.lantern.y;
+  var night = nightAmount();
+  var glowR = 150 + night * 60;
+  var g = ctx.createRadialGradient(lx, ly, 0, lx, ly, glowR);
+  g.addColorStop(0, withAlpha(colorOf('--hero'), 0.42 + night * 0.2));
+  g.addColorStop(0.45, withAlpha(colorOf('--hero'), 0.12 + night * 0.08));
+  g.addColorStop(1, withAlpha(colorOf('--hero'), 0));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(lx, ly, glowR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = colorOf('--hero');
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(lx, ly - 46);
+  ctx.lineTo(lx, ly - 20);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = colorOf('--hero');
+  roundRect(ctx, lx - 11, ly - 20, 22, 28, 7);
+  ctx.fill();
+  ctx.fillStyle = colorOf('--fx');
+  ctx.globalAlpha = 0.55;
+  roundRect(ctx, lx - 6, ly - 15, 8, 9, 3);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawFlies() {
+  var night = nightAmount();
+  var alpha = 0.25 + night * 0.75;
+  for (var i = 0; i < state.flies.length; i++) {
+    var f = state.flies[i];
+    var pulse = 0.5 + 0.5 * Math.sin(state.t * 3 + f.p);
+    ctx.fillStyle = colorOf('--hero');
+    ctx.globalAlpha = alpha * (0.25 + pulse * 0.6);
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 3.4 + pulse * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = colorOf('--fx');
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawButterflies() {
+  for (var i = 0; i < state.butterflies.length; i++) {
+    var b = state.butterflies[i];
+    var flap = Math.abs(Math.sin(state.t * 7 + b.p));
+    ctx.fillStyle = colorOf(b.hue);
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.ellipse(b.x - 5, b.y - 1, 3.4 + flap * 3.4, 6.4, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(b.x + 5, b.y - 1, 3.4 + flap * 3.4, 6.4, 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = colorOf('--bg');
+    ctx.beginPath();
+    ctx.ellipse(b.x, b.y, 1.3, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawMotes() {
+  for (var i = 0; i < state.motes.length; i++) {
+    var m = state.motes[i];
+    ctx.fillStyle = colorOf('--fx');
+    ctx.globalAlpha = 0.07 + 0.05 * Math.sin(state.t + m.p);
+    ctx.beginPath();
+    ctx.arc(m.x + Math.sin(state.t * 0.5 + m.p) * 6, m.y, m.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawVignette() {
+  var g = ctx.createRadialGradient(WORLD.w / 2, WORLD.h * 0.42, WORLD.w * 0.28, WORLD.w / 2, WORLD.h * 0.5, WORLD.w * 0.95);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.5)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, WORLD.w, WORLD.h);
+}
+
+function draw() {
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  ctx.fillStyle = colorOf('--bg');
+  ctx.fillRect(0, 0, view.w, view.h);
+  ctx.save();
+  ctx.translate(view.ox, view.oy);
+  ctx.scale(view.scale, view.scale);
+  drawSky();
+  drawMotes();
+  drawSoil();
+  var order = state.plants.slice().sort(function (a, b) { return a.y - b.y; });
+  for (var i = 0; i < order.length; i++) drawPlant(order[i]);
+  drawButterflies();
+  drawLantern();
+  drawFlies();
+  drawVignette();
+  ctx.restore();
+}
+
+function resize() {
+  var w = window.innerWidth;
+  var h = window.innerHeight;
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  stage.width = Math.round(w * dpr);
+  stage.height = Math.round(h * dpr);
+  stage.style.width = w + 'px';
+  stage.style.height = h + 'px';
+  view.w = w;
+  view.h = h;
+  view.dpr = dpr;
+  view.scale = Math.min(w / WORLD.w, h / WORLD.h);
+  view.ox = (w - WORLD.w * view.scale) / 2;
+  view.oy = (h - WORLD.h * view.scale) / 2;
+  document.documentElement.style.setProperty('--field-top', Math.max(0, view.oy / dpr) + 'px');
+  readTheme();
+}
+
+function toWorld(clientX, clientY) {
+  var rect = stage.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left - view.ox / view.dpr) / (view.scale / view.dpr),
+    y: (clientY - rect.top - view.oy / view.dpr) / (view.scale / view.dpr),
+  };
+}
+
+function tap(clientX, clientY) {
+  var p = toWorld(clientX, clientY);
+  if (p.y >= SOIL.y - 26 && p.y <= WORLD.h && p.x >= 0 && p.x <= WORLD.w) {
+    plant(p.x, p.y);
+    return 'plant';
+  }
+  state.lantern.x = clamp(p.x, 40, WORLD.w - 40);
+  return 'lantern';
+}
+
+stage.addEventListener('pointerdown', function (e) {
+  stage.setPointerCapture && stage.setPointerCapture(e.pointerId);
+  state.lantern.dragging = true;
+  tap(e.clientX, e.clientY);
+});
+stage.addEventListener('pointermove', function (e) {
+  if (state.lantern.dragging) {
+    var p = toWorld(e.clientX, e.clientY);
+    state.lantern.x = clamp(p.x, 40, WORLD.w - 40);
+  }
+});
+stage.addEventListener('pointerup', function () { state.lantern.dragging = false; });
+stage.addEventListener('pointercancel', function () { state.lantern.dragging = false; });
+
+window.addEventListener('keydown', function (e) {
+  if (e.key === 'ArrowLeft') { state.lantern.x = clamp(state.lantern.x - 26, 40, WORLD.w - 40); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { state.lantern.x = clamp(state.lantern.x + 26, 40, WORLD.w - 40); e.preventDefault(); }
+  if (e.key === ' ') { e.preventDefault(); plant(rand(40, WORLD.w - 40), SOIL.y + 30); }
+  if (e.key === 'r' || e.key === 'R') reset();
+});
+
+function botStep() {
+  if (state.botUntil < performance.now()) return;
+  if (state.plants.length < config.maxPlants && performance.now() > state.botAt) {
+    plant(rand(40, WORLD.w - 40), SOIL.y + rand(20, 60));
+    state.botAt = performance.now() + rand(420, 900);
+  }
+  var target = state.plants.length ? state.plants[state.plants.length - 1].x : WORLD.w / 2;
+  state.lantern.x += (clamp(target, 60, WORLD.w - 60) - state.lantern.x) * 0.04;
+}
+
+function autoplay(ms) {
+  state.botUntil = performance.now() + (ms || 6000);
+  state.botAt = 0;
+  return true;
+}
+
+function runSelfTests() {
+  var before = state.botUntil;
+  state.botUntil = 0;
+  var out = {};
+
+  reset();
+  plant(240, SOIL.y + 20);
+  out.plantAdds = { pass: state.plants.length === 1, detail: 'plants ' + state.plants.length };
+
+  for (var i = 0; i < 300; i++) update(1 / 60);
+  out.growMatures = { pass: state.plants[0].g >= 1, detail: 'growth ' + state.plants[0].g.toFixed(2) };
+
+  reset();
+  plant(60, SOIL.y + 20);
+  plant(240, SOIL.y + 20);
+  plant(430, SOIL.y + 20);
+  out.speciesZones = { pass: state.plants[0].sp === 0 && state.plants[1].sp === 1 && state.plants[2].sp === 2, detail: state.plants.map(function (p) { return p.sp; }).join(',') };
+  out.seenTracks = { pass: state.seen.every(Boolean), detail: state.seen.filter(Boolean).length + ' of 3' };
+
+  out.lanternBends = { pass: (function () {
+    state.plants[0].g = 1;
+    state.lantern.x = 430;
+    var right = bendOf(state.plants[0]);
+    state.lantern.x = 10;
+    var left = bendOf(state.plants[0]);
+    return right > 0 && left < 0;
+  })(), detail: 'bend follows the lantern' };
+
+  reset();
+  for (var k = 0; k < config.maxPlants + 8; k++) plant(40 + (k * 13) % 400, SOIL.y + 20);
+  out.maxPlantsCap = { pass: state.plants.length === config.maxPlants, detail: 'plants ' + state.plants.length };
+
+  out.resetClears = { pass: (reset(), state.plants.length === 0 && state.seen.every(function (v) { return !v; })), detail: 'garden cleared' };
+
+  var sane = isFinite(state.lantern.x) && isFinite(state.day);
+  for (var j = 0; j < state.motes.length; j++) if (!isFinite(state.motes[j].x)) sane = false;
+  out.noNaN = { pass: sane, detail: 'numeric state finite' };
+
+  reset();
+  state.botUntil = before;
+  return out;
+}
+
+var last = performance.now();
+var acc = 0;
+var STEP = 1 / 60;
+function frame(now) {
+  var dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  acc += dt;
+  var guard = 0;
+  while (acc >= STEP && guard < 6) {
+    update(STEP);
+    botStep();
+    acc -= STEP;
+    guard++;
+  }
+  draw();
+  syncHud();
+  requestAnimationFrame(frame);
+}
+
+window.__game = {
+  getState: function () {
+    return {
+      phase: 'sandbox',
+      plants: state.plants.length,
+      species: state.seen.filter(Boolean).length,
+      night: nightAmount(),
+      lanternX: state.lantern.x,
+    };
+  },
+  getStats: function () {
+    return { phase: 'sandbox', plants: state.plants.length, species: state.seen.filter(Boolean).length, night: nightAmount() };
+  },
+  sendAction: function (action) {
+    if (action === 'plant') { return plant(rand(50, WORLD.w - 50), SOIL.y + 30); }
+    if (action === 'left') { state.lantern.x = clamp(state.lantern.x - 40, 40, WORLD.w - 40); return true; }
+    if (action === 'right') { state.lantern.x = clamp(state.lantern.x + 40, 40, WORLD.w - 40); return true; }
+    if (action === 'reset' || action === 'restart') { reset(); return true; }
+    if (action === 'start') { return true; }
+    return false;
+  },
+  autoplay: autoplay,
+  runSelfTests: runSelfTests,
+};
+
+resize();
+reset();
+window.addEventListener('resize', resize);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
+

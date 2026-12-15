@@ -1,0 +1,20 @@
+/* neon-dojo - black dojo, magenta blade, cyan tells.
+   Use for: fighting, rhythm, reflex dodging.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #0b0710;
+  --bg-2: #1a0f26;
+  --fg: #f4ecff;
+  --muted: #9c86b8;
+  --ground: #241534;
+  --obstacle: #50376b;
+  --hero: #ff3ea5;
+  --hero-2: #c026d3;
+  --signal: #41f5f2;
+  --danger: #ff2d55;
+  --fx: #ffffff;
+  --glow: #c026d3;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

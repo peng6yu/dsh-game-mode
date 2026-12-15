@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Idle Forge</title>
+<style>
+  :root {
+    /* --- palette contract: swap this block with scripts/palette.mjs --- */
+    --bg: #0b0f1a;
+    --bg-2: #131a2c;
+    --fg: #eef2ff;
+    --muted: #9aa7c7;
+    --ground: #1d2740;
+    --obstacle: #35507a;
+    --hero: #ffd166;
+    --hero-2: #4cc9f0;
+    --signal: #7ef0c0;
+    --danger: #ff6b6b;
+    --fx: #ffffff;
+    --glow: #ffd166;
+    --font-display: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    --font-body: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    overflow: hidden; font-family: var(--font-body);
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #hud {
+    position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 8px; justify-content: center;
+    padding: calc(var(--field-top, 0px) + max(12px, env(safe-area-inset-top))) 12px 0; pointer-events: none;
+  }
+  .chip {
+    background: rgba(8, 12, 22, .72); border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 650;
+    letter-spacing: .04em; display: flex; gap: 6px; align-items: baseline;
+  }
+  .chip b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .chip span { font-size: 10px; letter-spacing: .14em; color: var(--muted); text-transform: uppercase; }
+  #shop {
+    position: fixed; left: 0; right: 0; bottom: max(12px, env(safe-area-inset-bottom));
+    display: grid; gap: 8px; padding: 0 14px; max-width: 520px; margin: 0 auto;
+  }
+  .shop-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer;
+    background: rgba(8, 12, 22, .8); border: 1px solid rgba(255, 255, 255, .12); color: var(--fg);
+    border-radius: 14px; padding: 10px 12px; font: inherit;
+  }
+  .shop-row:active { background: rgba(255, 209, 102, .14); }
+  .shop-row[disabled] { opacity: .45; cursor: default; }
+  .shop-row .glyph {
+    width: 34px; height: 34px; border-radius: 10px; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 15px; font-weight: 750;
+    background: var(--ground); color: var(--signal);
+  }
+  .shop-row .meta { flex: 1 1 auto; min-width: 0; }
+  .shop-row .name { font-size: 13px; font-weight: 650; }
+  .shop-row .sub { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .shop-row .cost { font-size: 12px; font-weight: 700; color: var(--hero); white-space: nowrap; }
+  #prestige {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 186px);
+    display: none; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .06em;
+    padding: 9px 18px; border-radius: 999px; border: 1px solid var(--hero);
+    background: rgba(255, 209, 102, .16); color: var(--hero); cursor: pointer;
+  }
+  #prestige.on { display: block; }
+  #hint {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    top: calc(var(--field-top, 0px) + 58px);
+    font-size: 12px; color: var(--muted); letter-spacing: .04em; text-align: center;
+    pointer-events: none; max-width: 30ch; line-height: 1.35; opacity: .8;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="Forge"></canvas>
+<div id="hud">
+  <div class="chip"><span>Sparks</span><b id="sparks">0</b></div>
+  <div class="chip"><span>Per sec</span><b id="rate">0</b></div>
+  <div class="chip"><span>Embers</span><b id="embers">0</b></div>
+</div>
+<button id="prestige">Reforge for embers</button>
+<div id="hint">Tap the anvil. Buy help. Numbers go up.</div>
+<div id="shop"></div>
+<script>
+'use strict';
+const stage = document.getElementById('stage');
+const ctx = stage.getContext('2d');
+const el = {
+  sparks: document.getElementById('sparks'),
+  rate: document.getElementById('rate'),
+  embers: document.getElementById('embers'),
+  shop: document.getElementById('shop'),
+  prestige: document.getElementById('prestige'),
+  hint: document.getElementById('hint'),
+};
+
+var WORLD = { w: 480, h: 800 };
+
+var BUILDINGS = [
+  { id: 'apprentice', name: 'Apprentice', sub: 'hits the small hammer', base: 12, rate: 0.6, glyph: 'A' },
+  { id: 'forge', name: 'Forge', sub: 'runs day and night', base: 140, rate: 4.5, glyph: 'F' },
+  { id: 'foundry', name: 'Foundry', sub: 'industrial sparks', base: 1600, rate: 32, glyph: 'D' },
+];
+
+var config = {
+  tapGain: 1,
+  growth: 1.15,
+  prestigeAt: 1000000,
+  luckyEvery: 9,
+  luckyMult: 14,
+  offlineRate: 0.4,
+  maxBuy: 25,
+};
+
+var TOKEN_SLOT = {
+  bg: '--bg', bg2: '--bg-2', fg: '--fg', muted: '--muted', ground: '--ground',
+  obstacle: '--obstacle', hero: '--hero', hero2: '--hero-2', signal: '--signal',
+  danger: '--danger', fx: '--fx', glow: '--glow',
+};
+var TOKENS = Object.keys(TOKEN_SLOT);
+var theme = {};
+function colorOf(name) {
+  var key = String(name).replace(/^var-/, '').replace(/^--/, '').replace(/-/g, '');
+  if (name === '--bg-2') key = 'bg2';
+  if (name === '--hero-2') key = 'hero2';
+  return theme[key] || theme.fx;
+}
+function readTheme() {
+  var cs = getComputedStyle(document.documentElement);
+  for (var i = 0; i < TOKENS.length; i++) {
+    var v = cs.getPropertyValue(TOKEN_SLOT[TOKENS[i]]).trim();
+    theme[TOKENS[i]] = v || '#ffffff';
+  }
+}
+
+var view = { scale: 1, ox: 0, oy: 0, dpr: 1, w: 0, h: 0 };
+
+var state = {
+  phase: 'playing',
+  sparks: 0,
+  earned: 0,
+  embers: 0,
+  levels: { apprentice: 0, forge: 0, foundry: 0 },
+  taps: 0,
+  lucky: 0,
+  time: 0,
+  particles: [],
+  floaters: [],
+  hammer: 0,
+  shake: 0,
+};
+
+function fmt(n) {
+  if (n < 1000) return (Math.round(n * 10) / 10).toString().replace(/\.0$/, '');
+  var units = ['K', 'M', 'B', 'T', 'Qa', 'Qi'];
+  var i = -1;
+  var v = n;
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
+  return (Math.round(v * 100) / 100).toString().replace(/\.0+$/, '') + units[i];
+}
+
+function costOf(b) {
+  return Math.ceil(b.base * Math.pow(config.growth, state.levels[b.id]));
+}
+
+function rateOf() {
+  var r = 0;
+  for (var i = 0; i < BUILDINGS.length; i++) r += BUILDINGS[i].rate * state.levels[BUILDINGS[i].id];
+  return r * (1 + state.embers * 0.1);
+}
+
+function tapValue() {
+  return config.tapGain * (1 + state.embers * 0.1);
+}
+
+function add(n) {
+  state.sparks += n;
+  state.earned += n;
+}
+
+function tap(silent) {
+  var gain = tapValue();
+  state.taps += 1;
+  state.lucky = (state.lucky + 1) % config.luckyEvery;
+  if (state.lucky === 0) gain *= config.luckyMult;
+  add(gain);
+  state.floaters.push({ text: '+' + fmt(gain), t: 0, crit: state.lucky === 0 });
+  state.hammer = 1;
+  burst(state.lucky === 0 ? 16 : 6);
+  if (!silent) sfx(state.lucky === 0 ? 'crit' : 'tap');
+  syncHud();
+  return gain;
+}
+
+function buy(id) {
+  var b = null;
+  for (var i = 0; i < BUILDINGS.length; i++) if (BUILDINGS[i].id === id) b = BUILDINGS[i];
+  if (!b) return false;
+  var cost = costOf(b);
+  if (state.sparks < cost) return false;
+  state.sparks -= cost;
+  state.levels[id] += 1;
+  sfx('buy');
+  syncHud();
+  return true;
+}
+
+function prestigeReady() {
+  return state.earned >= config.prestigeAt;
+}
+
+function prestige() {
+  if (!prestigeReady()) return false;
+  var gain = Math.floor(Math.sqrt(state.earned / config.prestigeAt));
+  if (gain < 1) gain = 1;
+  state.embers += gain;
+  state.sparks = 0;
+  state.earned = 0;
+  state.levels = { apprentice: 0, forge: 0, foundry: 0 };
+  state.lucky = 0;
+  sfx('prestige');
+  syncHud();
+  return true;
+}
+
+var audio = null;
+function ac() {
+  if (!audio) {
+    var Ctor = window.AudioContext || window.webkitAudioContext;
+    if (Ctor) audio = new Ctor();
+  }
+  if (audio && audio.state === 'suspended') audio.resume();
+  return audio;
+}
+function blip(freq, dur, type, gain) {
+  var a = ac();
+  if (!a) return;
+  var o = a.createOscillator();
+  var g = a.createGain();
+  o.type = type || 'triangle';
+  o.frequency.setValueAtTime(freq, a.currentTime);
+  g.gain.setValueAtTime(0.0001, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(gain || 0.05, a.currentTime + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + (dur || 0.09));
+  o.connect(g);
+  g.connect(a.destination);
+  o.start();
+  o.stop(a.currentTime + (dur || 0.09) + 0.02);
+}
+function sfx(name) {
+  if (name === 'tap') blip(420 + Math.random() * 90, 0.06, 'triangle', 0.04);
+  else if (name === 'crit') { blip(620, 0.09, 'square', 0.05); setTimeout(function () { blip(920, 0.12, 'square', 0.04); }, 60); }
+  else if (name === 'buy') { blip(300, 0.08, 'sine', 0.05); setTimeout(function () { blip(500, 0.12, 'sine', 0.04); }, 70); }
+  else if (name === 'prestige') { blip(240, 0.2, 'sine', 0.07); setTimeout(function () { blip(480, 0.22, 'sine', 0.06); }, 140); setTimeout(function () { blip(720, 0.3, 'sine', 0.05); }, 300); }
+}
+
+function burst(n) {
+  for (var i = 0; i < n; i++) {
+    var a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+    var sp = 90 + Math.random() * 200;
+    state.particles.push({ x: 240, y: 470, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.5 + Math.random() * 0.5, r: 1.6 + Math.random() * 2.4 });
+  }
+}
+
+
+function reset() {
+  state.sparks = 0;
+  state.earned = 0;
+  state.embers = 0;
+  state.levels = { apprentice: 0, forge: 0, foundry: 0 };
+  state.taps = 0;
+  state.lucky = 0;
+  state.particles = [];
+  state.floaters = [];
+  state.hammer = 0;
+  syncHud();
+}
+
+var lastShop = '';
+function syncHud() {
+  el.sparks.textContent = fmt(state.sparks);
+  el.rate.textContent = fmt(rateOf());
+  el.embers.textContent = String(state.embers);
+  var html = '';
+  for (var i = 0; i < BUILDINGS.length; i++) {
+    var b = BUILDINGS[i];
+    var lv = state.levels[b.id];
+    var cost = costOf(b);
+    var afford = state.sparks >= cost;
+    html += '<button class="shop-row" data-buy="' + b.id + '"' + (afford ? '' : ' disabled') + '>' +
+      '<div class="glyph">' + b.glyph + '</div>' +
+      '<div class="meta"><div class="name">' + b.name + '</div>' +
+      '<div class="sub">Lv ' + lv + ' - +' + fmt(b.rate * (1 + state.embers * 0.1)) + '/s</div></div>' +
+      '<div class="cost">' + fmt(cost) + '</div></button>';
+  }
+  if (html !== lastShop) {
+    el.shop.innerHTML = html;
+    lastShop = html;
+  }
+  el.prestige.classList.toggle('on', prestigeReady());
+}
+
+function resize() {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var w = window.innerWidth;
+  var h = window.innerHeight;
+  stage.width = Math.round(w * dpr);
+  stage.height = Math.round(h * dpr);
+  stage.style.width = w + 'px';
+  stage.style.height = h + 'px';
+  view.dpr = dpr;
+  view.w = w;
+  view.h = h;
+  var scale = Math.min(w / WORLD.w, h / WORLD.h);
+  view.scale = scale;
+  view.ox = (w - WORLD.w * scale) / 2;
+  view.oy = (h - WORLD.h * scale) / 2;
+  document.documentElement.style.setProperty('--field-top', Math.round(view.oy / dpr) + 'px');
+  readTheme();
+}
+
+function render() {
+  var dpr = view.dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  var w = view.w;
+  var h = view.h;
+  var grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, colorOf('bg2'));
+  grad.addColorStop(1, colorOf('bg'));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  var glow = ctx.createRadialGradient(w * 0.5, h * 0.44, 20, w * 0.5, h * 0.44, Math.max(w, h) * 0.5);
+  glow.addColorStop(0, colorOf('glow') + '3a');
+  glow.addColorStop(0.5, colorOf('glow') + '12');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+
+  var shakeX = state.shake > 0 ? (Math.random() - 0.5) * state.shake : 0;
+  ctx.save();
+  ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * (view.ox + shakeX), dpr * view.oy);
+  ctx.beginPath();
+  ctx.rect(0, 0, WORLD.w, WORLD.h);
+  ctx.clip();
+
+  ctx.fillStyle = colorOf('muted');
+  ctx.globalAlpha = 0.45;
+  ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('T H E   F O R G E', WORLD.w / 2, 250);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = colorOf('hero');
+  ctx.font = '750 56px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(fmt(state.sparks), WORLD.w / 2, 320);
+  ctx.fillStyle = colorOf('muted');
+  ctx.font = '600 13px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(fmt(rateOf()) + ' sparks / sec', WORLD.w / 2, 350);
+
+  ctx.fillStyle = colorOf('ground');
+  ctx.globalAlpha = 0.7;
+  ctx.beginPath();
+  ctx.ellipse(240, 560, 150, 26, 0, 0, 6.283);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = colorOf('obstacle');
+  ctx.beginPath();
+  ctx.moveTo(150, 470);
+  ctx.lineTo(330, 470);
+  ctx.lineTo(310, 500);
+  ctx.lineTo(300, 540);
+  ctx.lineTo(180, 540);
+  ctx.lineTo(170, 500);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = colorOf('fx');
+  ctx.globalAlpha = 0.16;
+  ctx.fillRect(158, 472, 164, 5);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = colorOf('obstacle');
+  ctx.beginPath();
+  ctx.moveTo(196, 540);
+  ctx.lineTo(284, 540);
+  ctx.lineTo(272, 566);
+  ctx.lineTo(208, 566);
+  ctx.closePath();
+  ctx.fill();
+
+  var swing = Math.sin((1 - state.hammer) * Math.PI) * 0.6;
+  ctx.save();
+  ctx.translate(318, 430);
+  ctx.rotate(-0.5 + swing);
+  ctx.fillStyle = colorOf('muted');
+  ctx.fillRect(-3, 0, 6, 70);
+  ctx.fillStyle = colorOf('hero2');
+  ctx.fillRect(-22, -18, 44, 20);
+  ctx.restore();
+
+  for (var i = 0; i < state.particles.length; i++) {
+    var p = state.particles[i];
+    ctx.globalAlpha = Math.max(0, 1 - p.life / p.max);
+    ctx.fillStyle = p.life < p.max * 0.4 ? colorOf('hero') : colorOf('signal');
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, 6.283);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  for (var f = 0; f < state.floaters.length; f++) {
+    var fl = state.floaters[f];
+    ctx.globalAlpha = Math.max(0, 1 - fl.t / 0.9);
+    ctx.fillStyle = fl.crit ? colorOf('signal') : colorOf('fx');
+    ctx.font = (fl.crit ? '750 26px ' : '700 18px ') + 'ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(fl.text, 240, 436 - fl.t * 90);
+    ctx.globalAlpha = 1;
+  }
+
+  if (state.lucky >= config.luckyEvery - 3) {
+    ctx.fillStyle = colorOf('signal');
+    ctx.globalAlpha = 0.7;
+    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('lucky strike in ' + (config.luckyEvery - state.lucky) + ' taps', WORLD.w / 2, 404);
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+
+  var vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.34, w / 2, h / 2, Math.max(w, h) * 0.8);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+}
+
+var last = 0;
+var uiTimer = 0;
+var botTimer = 0;
+var botBuyTimer = 0;
+
+function frame(now) {
+  if (!last) last = now;
+  var dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  state.time += dt;
+  add(rateOf() * dt);
+  if (state.hammer > 0) state.hammer = Math.max(0, state.hammer - dt * 4);
+  for (var i = state.particles.length - 1; i >= 0; i--) {
+    var p = state.particles[i];
+    p.life += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 260 * dt;
+    if (p.life > p.max) state.particles.splice(i, 1);
+  }
+  for (var f = state.floaters.length - 1; f >= 0; f--) {
+    state.floaters[f].t += dt;
+    if (state.floaters[f].t > 0.9) state.floaters.splice(f, 1);
+  }
+  uiTimer -= dt;
+  if (uiTimer <= 0) { uiTimer = 0.12; syncHud(); }
+  botStep(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+function botStep(dt) {
+  if (!(state.botUntil > performance.now())) return;
+  botTimer -= dt;
+  if (botTimer <= 0) { botTimer = 0.11; tap(true); }
+  botBuyTimer -= dt;
+  if (botBuyTimer <= 0) {
+    botBuyTimer = 0.25;
+    var best = null;
+    for (var i = 0; i < BUILDINGS.length; i++) {
+      var b = BUILDINGS[i];
+      var cost = costOf(b);
+      if (state.sparks >= cost && (!best || cost > costOf(best))) best = b;
+    }
+    if (best) buy(best.id);
+    if (prestigeReady()) prestige();
+  }
+}
+
+stage.addEventListener('pointerdown', function (ev) {
+  ev.preventDefault();
+  ac();
+  tap(false);
+}, { passive: false });
+
+window.addEventListener('keydown', function (ev) {
+  if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); ac(); tap(false); }
+  else if (ev.key === 'r' || ev.key === 'R') reset();
+});
+el.shop.addEventListener('click', function (ev) {
+  var btn = ev.target.closest ? ev.target.closest('button[data-buy]') : null;
+  if (!btn) return;
+  ac();
+  buy(btn.getAttribute('data-buy'));
+});
+el.prestige.addEventListener('click', function () { ac(); prestige(); });
+window.addEventListener('resize', resize);
+
+function autoplay(ms) {
+  state.botUntil = performance.now() + (ms || 12000);
+  botTimer = 0;
+  botBuyTimer = 0;
+  return true;
+}
+
+function getState() {
+  return {
+    phase: state.phase,
+    score: Math.floor(state.sparks),
+    earned: Math.floor(state.earned),
+    embers: state.embers,
+    perSec: Math.round(rateOf() * 10) / 10,
+    levels: state.levels,
+    taps: state.taps,
+  };
+}
+function getStats() {
+  return {
+    phase: state.phase,
+    sparks: Math.floor(state.sparks),
+    perSec: Math.round(rateOf() * 10) / 10,
+    embers: state.embers,
+    apprentice: state.levels.apprentice,
+    forge: state.levels.forge,
+    foundry: state.levels.foundry,
+    taps: state.taps,
+    fps: 60,
+  };
+}
+function sendAction(action) {
+  if (action === 'tap') { tap(false); return true; }
+  if (action === 'prestige') return prestige();
+  if (action === 'restart') { reset(); return true; }
+  if (typeof action === 'string' && action.indexOf('buy:') === 0) return buy(action.slice(4));
+  return false;
+}
+
+function testTap() {
+  state.botUntil = 0;
+  reset();
+  var gain = tap(true);
+  return gain === config.tapGain && state.sparks === config.tapGain;
+}
+function testLucky() {
+  reset();
+  for (var i = 0; i < config.luckyEvery - 1; i++) tap(true);
+  var gain = tap(true);
+  return gain === config.tapGain * config.luckyMult;
+}
+function testBuy() {
+  reset();
+  state.sparks = 100;
+  var ok = buy('apprentice');
+  return ok === true && state.levels.apprentice === 1 && state.sparks === 88;
+}
+function testCostGrows() {
+  reset();
+  var first = costOf(BUILDINGS[0]);
+  state.levels.apprentice = 5;
+  return costOf(BUILDINGS[0]) > first;
+}
+function testProduction() {
+  reset();
+  state.sparks = 200;
+  buy('apprentice');
+  var r = rateOf();
+  var before = state.sparks;
+  add(r * 2);
+  return r > 0 && state.sparks > before;
+}
+function testPrestigeGate() {
+  reset();
+  return prestige() === false && state.embers === 0;
+}
+function testPrestigeResets() {
+  reset();
+  state.earned = config.prestigeAt * 4;
+  state.sparks = 123;
+  var ok = prestige();
+  return ok === true && state.embers >= 2 && state.sparks === 0 && state.levels.apprentice === 0;
+}
+function testEmbersBoost() {
+  reset();
+  state.embers = 5;
+  var boosted = rateOf() + tapValue();
+  state.embers = 0;
+  return boosted > rateOf() + tapValue();
+}
+function testFmt() {
+  return fmt(1500) === '1.5K' && fmt(999) === '999' && fmt(2500000) === '2.5M';
+}
+function testNoNaN() {
+  var vals = [state.sparks, state.earned, state.embers, rateOf(), costOf(BUILDINGS[0]), state.time];
+  for (var i = 0; i < vals.length; i++) if (!isFinite(vals[i])) return false;
+  return true;
+}
+
+function runSelfTests() {
+  var out = {};
+  var cases = {
+    tapAdds: testTap,
+    luckyStrike: testLucky,
+    buyCosts: testBuy,
+    costGrows: testCostGrows,
+    productionTicks: testProduction,
+    prestigeGated: testPrestigeGate,
+    prestigeResets: testPrestigeResets,
+    embersBoost: testEmbersBoost,
+    fmtShort: testFmt,
+    noNaN: testNoNaN,
+  };
+  for (var k in cases) {
+    try { out[k] = { pass: cases[k]() === true, detail: '' }; }
+    catch (err) { out[k] = { pass: false, detail: String(err && err.message || err) }; }
+  }
+  state.botUntil = 0;
+  reset();
+  return out;
+}
+
+window.__game = {
+  getState: getState,
+  getStats: getStats,
+  sendAction: sendAction,
+  autoplay: autoplay,
+  runSelfTests: runSelfTests,
+};
+
+function boot() {
+  readTheme();
+  resize();
+  reset();
+  requestAnimationFrame(frame);
+}
+boot();
+</script>
+</body>
+</html>
+

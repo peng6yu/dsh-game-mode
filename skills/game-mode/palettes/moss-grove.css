@@ -1,0 +1,20 @@
+/* moss-grove - forest floor, dappled green, mushroom accents.
+   Use for: platformer, farming, gentle exploration.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #0f1a12;
+  --bg-2: #1b2c1e;
+  --fg: #eef7e6;
+  --muted: #93a88c;
+  --ground: #23381f;
+  --obstacle: #3c5a33;
+  --hero: #ffd166;
+  --hero-2: #f2a65a;
+  --signal: #a3e635;
+  --danger: #ef4444;
+  --fx: #f7ffe0;
+  --glow: #a3e635;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

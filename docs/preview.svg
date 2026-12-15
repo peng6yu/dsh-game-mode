@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="A portrait game stage with gates to thread, a close-up of the player and hazard shapes, and two colour palettes">
+  <defs>
+    <linearGradient id="gm-stage-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#131a2c"/>
+      <stop offset="1" stop-color="#0b0f1a"/>
+    </linearGradient>
+    <radialGradient id="gm-stage-halo" cx="0.5" cy="0.42" r="0.62">
+      <stop offset="0" stop-color="#ffd166" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffd166" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gm-stage-vignette" cx="0.5" cy="0.5" r="0.75">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.55"/>
+    </radialGradient>
+    <clipPath id="gm-stage-clip">
+      <rect x="64" y="26" width="146" height="248" rx="12"/>
+    </clipPath>
+  </defs>
+
+  <rect x="64" y="26" width="146" height="248" rx="12" fill="url(#gm-stage-bg)"/>
+  <g clip-path="url(#gm-stage-clip)">
+    <rect x="64" y="26" width="146" height="248" fill="url(#gm-stage-halo)"/>
+    <rect x="64" y="26" width="146" height="248" fill="url(#gm-stage-vignette)"/>
+    <circle cx="96" cy="88" r="1.4" fill="#8fa2c8" opacity="0.35"/>
+    <circle cx="128" cy="140" r="1.4" fill="#8fa2c8" opacity="0.25"/>
+    <circle cx="176" cy="70" r="1.4" fill="#8fa2c8" opacity="0.3"/>
+    <circle cx="188" cy="176" r="1.4" fill="#8fa2c8" opacity="0.2"/>
+    <rect x="80" y="58" width="12" height="72" rx="6" fill="#35507a"/>
+    <rect x="80" y="150" width="12" height="96" rx="6" fill="#35507a"/>
+    <rect x="146" y="44" width="12" height="58" rx="6" fill="#35507a"/>
+    <rect x="146" y="124" width="12" height="122" rx="6" fill="#35507a"/>
+    <rect x="64" y="242" width="146" height="3" fill="#1b2a45"/>
+    <rect x="72" y="248" width="22" height="2" rx="1" fill="#24365a"/>
+    <rect x="106" y="248" width="30" height="2" rx="1" fill="#24365a"/>
+    <rect x="148" y="248" width="18" height="2" rx="1" fill="#24365a"/>
+    <circle cx="92" cy="130" r="9" fill="#ffd166" opacity="0.22"/>
+    <circle cx="115" cy="132" r="7" fill="#ffd166" opacity="0.14"/>
+    <circle cx="126" cy="134" r="10" fill="#ffd166"/>
+    <circle cx="123" cy="131" r="4" fill="#fff3cf" opacity="0.45"/>
+    <circle cx="100" cy="176" r="2" fill="#6ef3c5" opacity="0.85"/>
+    <circle cx="112" cy="188" r="1.5" fill="#6ef3c5" opacity="0.6"/>
+    <circle cx="170" cy="204" r="1.5" fill="#6ef3c5" opacity="0.45"/>
+    <rect x="76" y="40" width="30" height="11" rx="5.5" fill="#ffffff" opacity="0.09"/>
+    <rect x="82" y="44" width="12" height="3" rx="1.5" fill="#ffd166"/>
+    <rect x="158" y="40" width="44" height="11" rx="5.5" fill="#ffffff" opacity="0.09"/>
+  </g>
+  <rect x="64" y="26" width="146" height="248" rx="12" fill="none" stroke="#35507a" stroke-width="1" opacity="0.55"/>
+
+  <rect x="396" y="52" width="26" height="118" rx="10" fill="#35507a"/>
+  <rect x="272" y="176" width="150" height="5" rx="2.5" fill="#26354f"/>
+  <circle cx="330" cy="118" r="44" fill="none" stroke="#ffd166" stroke-width="1" opacity="0.16"/>
+  <circle cx="286" cy="118" r="8" fill="#ffd166" opacity="0.26"/>
+  <circle cx="330" cy="118" r="30" fill="#ffd166"/>
+  <circle cx="321" cy="106" r="10" fill="#fff3cf" opacity="0.35"/>
+  <circle cx="352" cy="96" r="3" fill="#6ef3c5"/>
+  <circle cx="368" cy="132" r="2" fill="#6ef3c5" opacity="0.6"/>
+
+  <rect x="272" y="206" width="36" height="20" rx="5" fill="#0d1220"/>
+  <rect x="314" y="206" width="36" height="20" rx="5" fill="#1b2a45"/>
+  <rect x="356" y="206" width="36" height="20" rx="5" fill="#35507a"/>
+  <rect x="398" y="206" width="36" height="20" rx="5" fill="#ffd166"/>
+  <rect x="440" y="206" width="36" height="20" rx="5" fill="#6ef3c5"/>
+  <rect x="482" y="206" width="36" height="20" rx="5" fill="#e8ecf7"/>
+  <rect x="272" y="238" width="36" height="20" rx="5" fill="#f7f2e7"/>
+  <rect x="314" y="238" width="36" height="20" rx="5" fill="#d9cbb2"/>
+  <rect x="356" y="238" width="36" height="20" rx="5" fill="#b9a385"/>
+  <rect x="398" y="238" width="36" height="20" rx="5" fill="#c94d28"/>
+  <rect x="440" y="238" width="36" height="20" rx="5" fill="#228175"/>
+  <rect x="482" y="238" width="36" height="20" rx="5" fill="#2c2620"/>
+</svg>

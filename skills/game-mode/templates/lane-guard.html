@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lane Guard</title>
+<style>
+  :root {
+    /* --- palette contract: swap this block, nothing else ---
+       roles in order: bg, bg-2, fg, muted, ground, obstacle, hero, hero-2,
+       signal, danger, fx, glow */
+    --bg: #0d1220;
+    --bg-2: #131a2c;
+    --fg: #eef2fa;
+    --muted: #93a2c0;
+    --ground: #1b2a45;
+    --obstacle: #35507a;
+    --hero: #ffd166;
+    --hero-2: #ffe6a8;
+    --signal: #6ef3c5;
+    --danger: #ff6b8a;
+    --fx: #fff8e6;
+    --glow: #6ef3c5;
+    --font-display: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
+    --font-body: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font-body);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none; user-select: none;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud {
+    position: fixed; left: 0; right: 0; top: 0;
+    padding: calc(var(--field-top, 0px) + max(14px, env(safe-area-inset-top))) calc(var(--field-side, 0px) + 16px) 0;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    pointer-events: none; font-variant-numeric: tabular-nums;
+  }
+  .chip {
+    background: color-mix(in srgb, var(--bg-2) 82%, transparent);
+    border-radius: 999px; padding: 7px 13px;
+    font-size: 13px; letter-spacing: 0.04em; color: var(--muted);
+  }
+  .chip b { color: var(--fg); font-weight: 600; }
+  #lives { display: flex; gap: 6px; }
+  #lives i { width: 9px; height: 9px; border-radius: 50%; background: var(--hero); display: block; }
+  #lives i.off { background: var(--obstacle); }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 40px;
+    text-align: center; font-size: 13px; line-height: 1.5;
+    color: var(--muted); pointer-events: none;
+    padding: 0 24px;
+  }
+  #hint b { color: var(--fg); font-weight: 600; }
+  #mute {
+    position: fixed; right: calc(var(--field-side, 0px) + 14px); bottom: 18px;
+    width: 40px; height: 40px; border-radius: 50%;
+    border: 0; background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+    color: var(--muted); font: 15px/1 var(--font-body);
+    display: grid; place-items: center; cursor: pointer;
+  }
+  #mute:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="hud">
+  <div class="chip">SCORE <b id="score">0</b></div>
+  <div id="lives" aria-label="lives"><i></i><i></i><i></i></div>
+  <div class="chip">WAVE <b id="wave">1</b></div>
+</div>
+<div id="hint"><b>Drag or press left / right</b> to dodge &mdash; you fire on your own</div>
+<button id="mute" type="button" aria-label="Mute sound">&#9834;</button>
+<script>
+(function () {
+'use strict';
+
+/* LANE GUARD
+   loop      skill-flow: dodge a lane of descending hazards while your ship
+             auto-fires; difficulty climbs, no permanent flat stretch
+   promise   the ship survives by positioning, not by aiming
+   lose      three enemies reach the floor, or the wave outruns you
+   one more  score per wave, the best line stays on screen after a loss */
+
+var WORLD = { w: 480, h: 800 };
+
+var config = {
+  step: 1 / 120,
+  playerY: 690,
+  playerR: 16,
+  playerSpeed: 430,
+  lives: 3,
+  invulnMs: 1300,
+  fireEvery: 0.155,
+  bulletSpeed: 700,
+  bulletR: 4,
+  enemyR: 17,
+  spawnEvery: 1.15,
+  spawnMin: 0.42,
+  enemySpeed: 78,
+  enemySpeedMax: 168,
+  waveEvery: 18,
+  floorY: 756,
+  pickupR: 11,
+  maxTrauma: 1
+};
+
+var TOKEN = {
+  bg: '--bg', bg2: '--bg-2', fg: '--fg', muted: '--muted', ground: '--ground',
+  obstacle: '--obstacle', hero: '--hero', hero2: '--hero-2', signal: '--signal',
+  danger: '--danger', fx: '--fx', glow: '--glow'
+};
+
+var root = document.documentElement;
+var canvas = document.getElementById('stage');
+var ctx = canvas.getContext('2d');
+var scoreEl = document.getElementById('score');
+var waveEl = document.getElementById('wave');
+var livesEl = document.getElementById('lives');
+var hintEl = document.getElementById('hint');
+var muteEl = document.getElementById('mute');
+
+var theme = {};
+var view = { dpr: 1, scale: 1, ox: 0, oy: 0, w: 0, h: 0 };
+
+function readTheme() {
+  var cs = getComputedStyle(root);
+  for (var k in TOKEN) theme[k] = (cs.getPropertyValue(TOKEN[k]) || '').trim() || '#fff';
+}
+
+function colorOf(name) {
+  if (!name) return theme.fx || '#fff';
+  var key = String(name).replace(/^var\(|\)$/g, '').replace(/^--/, '');
+  if (theme[key]) return theme[key];
+  return theme.fx || '#fff';
+}
+
+function rgba(hex, a) {
+  var h = String(hex).replace('#', '');
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  var n = parseInt(h, 16);
+  if (!isFinite(n)) return 'rgba(255,255,255,' + a + ')';
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+}
+
+/* ---- audio: synthesised, silent until the first gesture ------------------ */
+var audio = { ctx: null, muted: false, master: null };
+
+function unlockAudio() {
+  if (audio.ctx) {
+    if (audio.ctx.state === 'suspended') audio.ctx.resume();
+    return;
+  }
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio.ctx = new AC();
+  audio.master = audio.ctx.createGain();
+  audio.master.gain.value = 0.5;
+  audio.master.connect(audio.ctx.destination);
+}
+
+function blip(freq, dur, type, gain, slide) {
+  if (!audio.ctx || audio.muted) return;
+  var t = audio.ctx.currentTime;
+  var osc = audio.ctx.createOscillator();
+  var env = audio.ctx.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freq, t);
+  if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slide), t + dur);
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(gain || 0.16, t + 0.012);
+  env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(env); env.connect(audio.master);
+  osc.start(t); osc.stop(t + dur + 0.02);
+}
+
+function sfxFire() { blip(680, 0.06, 'square', 0.05, 420); }
+function sfxHit() { blip(190, 0.09, 'triangle', 0.14, 120); }
+function sfxKill() { blip(320, 0.12, 'sawtooth', 0.09, 90); }
+function sfxPick() { blip(880, 0.1, 'sine', 0.12, 1320); }
+function sfxBoom() { blip(120, 0.32, 'sawtooth', 0.18, 40); }
+
+/* ---- deterministic rng so a replay of a seed looks the same ------------ */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+var rng = mulberry32(7);
+
+var state = {
+  phase: 'ready',
+  score: 0,
+  best: 0,
+  wave: 1,
+  lives: config.lives,
+  elapsed: 0,
+  player: { x: WORLD.w / 2, vx: 0, invuln: 0 },
+  bullets: [],
+  enemies: [],
+  pickups: [],
+  sparks: [],
+  motes: [],
+  spawnTimer: 0.6,
+  fireTimer: 0,
+  muzzle: 0,
+  shake: 0,
+  hitStop: 0,
+  tick: 0,
+  fps: 60,
+  botUntil: 0,
+  botTarget: WORLD.w / 2,
+  muted: false
+};
+
+function reset() {
+  rng = mulberry32(7);
+  state.phase = 'ready';
+  state.score = 0;
+  state.wave = 1;
+  state.lives = config.lives;
+  state.elapsed = 0;
+  state.player.x = WORLD.w / 2;
+  state.player.vx = 0;
+  state.player.invuln = 0;
+  state.bullets.length = 0;
+  state.enemies.length = 0;
+  state.pickups.length = 0;
+  state.sparks.length = 0;
+  state.spawnTimer = 0.6;
+  state.fireTimer = 0;
+  state.muzzle = 0;
+  state.shake = 0;
+  state.hitStop = 0;
+  state.botUntil = 0;
+  state.botTarget = WORLD.w / 2;
+  seedMotes();
+  syncHud();
+}
+
+function seedMotes() {
+  state.motes.length = 0;
+  for (var i = 0; i < 44; i++) {
+    state.motes.push({
+      x: rng() * WORLD.w,
+      y: rng() * WORLD.h,
+      r: 0.8 + rng() * 1.4,
+      v: 12 + rng() * 34,
+      a: 0.12 + rng() * 0.22
+    });
+  }
+}
+
+function start() {
+  reset();
+  state.phase = 'playing';
+  blip(520, 0.12, 'sine', 0.14, 780);
+  syncHud();
+  return true;
+}
+
+function syncHud() {
+  scoreEl.textContent = String(Math.floor(state.score));
+  waveEl.textContent = String(state.wave);
+  var dots = livesEl.children;
+  for (var i = 0; i < dots.length; i++) {
+    dots[i].className = i < state.lives ? '' : 'off';
+  }
+  hintEl.style.opacity = state.phase === 'playing' ? '0' : '1';
+}
+
+function spawnEnemy() {
+  var w = state.wave;
+  var hp = w >= 5 && rng() < 0.22 ? 2 : 1;
+  var x = 60 + rng() * (WORLD.w - 120);
+  state.enemies.push({
+    x: x,
+    y: -30,
+    r: config.enemyR,
+    hp: hp,
+    speed: Math.min(config.enemySpeedMax, config.enemySpeed + w * 6) * (0.85 + rng() * 0.3),
+    drift: (rng() - 0.5) * 42,
+    phase: rng() * 6.28,
+    spin: (rng() - 0.5) * 1.6
+  });
+}
+
+function spawnPickup() {
+  state.pickups.push({
+    x: 50 + rng() * (WORLD.w - 100),
+    y: -20,
+    r: config.pickupR,
+    kind: rng() < 0.6 ? 'score' : 'life',
+    t: 0
+  });
+}
+
+function burst(x, y, n, color, power) {
+  for (var i = 0; i < n; i++) {
+    var a = rng() * Math.PI * 2;
+    var s = (0.5 + rng()) * (power || 170);
+    state.sparks.push({
+      x: x, y: y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s,
+      life: 0.25 + rng() * 0.4,
+      max: 0.65,
+      r: 1.6 + rng() * 2.4,
+      color: color
+    });
+  }
+  if (state.sparks.length > 220) state.sparks.splice(0, state.sparks.length - 220);
+}
+
+function hitPlayer() {
+  if (state.player.invuln > 0 || state.phase !== 'playing') return;
+  state.lives -= 1;
+  state.player.invuln = config.invulnMs / 1000;
+  state.shake = Math.min(1, state.shake + 0.55);
+  state.hitStop = 0.09;
+  burst(state.player.x, config.playerY, 18, 'danger', 240);
+  sfxBoom();
+  syncHud();
+  if (state.lives <= 0) endRun();
+}
+
+function endRun() {
+  state.phase = 'loss';
+  state.best = Math.max(state.best, Math.floor(state.score));
+  state.shake = 1;
+  syncHud();
+}
+
+function fire() {
+  state.bullets.push({ x: state.player.x, y: config.playerY - 20, r: config.bulletR, vy: -config.bulletSpeed });
+  state.muzzle = 0.07;
+  sfxFire();
+}
+
+function step(dt) {
+  var i, e, p, b;
+  state.tick += 1;
+
+  for (i = 0; i < state.motes.length; i++) {
+    p = state.motes[i];
+    p.y += p.v * dt;
+    if (p.y > WORLD.h + 4) { p.y = -4; p.x = rng() * WORLD.w; }
+  }
+
+  for (i = state.sparks.length - 1; i >= 0; i--) {
+    var s = state.sparks[i];
+    s.life -= dt;
+    if (s.life <= 0) { state.sparks.splice(i, 1); continue; }
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.vx *= (1 - 1.6 * dt); s.vy = s.vy * (1 - 1.6 * dt) + 260 * dt;
+  }
+
+  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 1.8);
+  if (state.hitStop > 0) { state.hitStop = Math.max(0, state.hitStop - dt); return; }
+
+  if (state.phase !== 'playing') return;
+
+  state.elapsed += dt;
+  var nextWave = 1 + Math.floor(state.elapsed / config.waveEvery);
+  if (nextWave !== state.wave) {
+    state.wave = nextWave;
+    syncHud();
+    blip(420, 0.16, 'sine', 0.12, 620);
+  }
+
+  if (state.botUntil > performance.now()) {
+    botAim(dt);
+  } else {
+    var dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    state.player.vx = dir * config.playerSpeed;
+  }
+
+  state.player.x += state.player.vx * dt;
+  var minX = 34, maxX = WORLD.w - 34;
+  state.player.x = Math.max(minX, Math.min(maxX, state.player.x));
+  state.player.vx *= (1 - 9 * dt);
+  if (state.player.invuln > 0) state.player.invuln = Math.max(0, state.player.invuln - dt);
+
+  if (state.muzzle > 0) state.muzzle = Math.max(0, state.muzzle - dt);
+
+  state.fireTimer -= dt;
+  if (state.fireTimer <= 0) { state.fireTimer = config.fireEvery; fire(); }
+
+  state.spawnTimer -= dt;
+  if (state.spawnTimer <= 0) {
+    state.spawnTimer = Math.max(config.spawnMin, config.spawnEvery - state.wave * 0.09);
+    spawnEnemy();
+    if (rng() < 0.18) spawnPickup();
+  }
+
+  for (i = state.bullets.length - 1; i >= 0; i--) {
+    b = state.bullets[i];
+    b.y += b.vy * dt;
+    if (b.y < -20) state.bullets.splice(i, 1);
+  }
+
+  for (i = state.enemies.length - 1; i >= 0; i--) {
+    e = state.enemies[i];
+    e.y += e.speed * dt;
+    e.phase += dt * 2.2;
+    e.x += Math.sin(e.phase) * e.drift * dt;
+    e.x = Math.max(24, Math.min(WORLD.w - 24, e.x));
+    if (e.y > config.floorY) {
+      state.enemies.splice(i, 1);
+      burst(e.x, config.floorY, 10, 'danger', 150);
+      hitPlayer();
+      continue;
+    }
+  }
+
+  for (i = state.pickups.length - 1; i >= 0; i--) {
+    p = state.pickups[i];
+    p.y += 120 * dt;
+    p.t += dt;
+    if (p.y > WORLD.h + 20) { state.pickups.splice(i, 1); continue; }
+    if (Math.hypot(p.x - state.player.x, p.y - config.playerY) < p.r + config.playerR) {
+      if (p.kind === 'life') {
+        state.lives = Math.min(config.lives, state.lives + 1);
+      } else {
+        state.score += 25;
+      }
+      burst(p.x, p.y, 10, 'signal', 150);
+      sfxPick();
+      state.pickups.splice(i, 1);
+      syncHud();
+    }
+  }
+
+  for (i = state.bullets.length - 1; i >= 0; i--) {
+    b = state.bullets[i];
+    var hit = false;
+    for (var j = state.enemies.length - 1; j >= 0; j--) {
+      e = state.enemies[j];
+      if (Math.hypot(b.x - e.x, b.y - e.y) > b.r + e.r) continue;
+      hit = true;
+      e.hp -= 1;
+      if (e.hp <= 0) {
+        state.enemies.splice(j, 1);
+        state.score += 10;
+        state.shake = Math.min(1, state.shake + 0.16);
+        burst(e.x, e.y, 8, 'obstacle', 190);
+        sfxKill();
+        syncHud();
+      } else {
+        burst(b.x, b.y, 3, 'hero2', 110);
+        sfxHit();
+      }
+      break;
+    }
+    if (hit) state.bullets.splice(i, 1);
+  }
+
+  for (i = state.enemies.length - 1; i >= 0; i--) {
+    e = state.enemies[i];
+    if (Math.hypot(e.x - state.player.x, e.y - config.playerY) < e.r + config.playerR * 0.8) {
+      state.enemies.splice(i, 1);
+      burst(e.x, e.y, 12, 'danger', 200);
+      hitPlayer();
+    }
+  }
+}
+
+function botAim(dt) {
+  var bestX = state.player.x;
+  var threat = 1e9;
+  var i;
+  for (i = 0; i < state.enemies.length; i++) {
+    var e = state.enemies[i];
+    if (e.y > 320 && e.y < config.floorY - 40) {
+      if (e.y < threat) { threat = e.y; bestX = e.x; }
+    }
+  }
+  for (i = 0; i < state.pickups.length; i++) {
+    var p = state.pickups[i];
+    if (p.y > 260 && p.y < 640 && Math.abs(p.x - state.player.x) < 190) {
+      bestX = p.x;
+    }
+  }
+  var dx = bestX - state.player.x;
+  if (Math.abs(dx) < 10) dx = 0;
+  state.player.vx = Math.max(-1, Math.min(1, dx / 60)) * config.playerSpeed;
+  state.botTarget = bestX;
+}
+
+/* ---- input ------------------------------------------------------------- */
+var keys = { left: false, right: false };
+var pointerId = null;
+
+function onPointerDown(ev) {
+  unlockAudio();
+  if (state.phase !== 'playing') { start(); return; }
+  pointerId = ev.pointerId;
+  canvas.setPointerCapture(ev.pointerId);
+  aimAt(ev);
+}
+
+function onPointerMove(ev) {
+  if (pointerId === null || ev.pointerId !== pointerId) return;
+  aimAt(ev);
+}
+
+function onPointerUp(ev) {
+  if (ev.pointerId === pointerId) pointerId = null;
+}
+
+function aimAt(ev) {
+  var rect = canvas.getBoundingClientRect();
+  var x = (ev.clientX - rect.left) / rect.width * WORLD.w;
+  var target = Math.max(34, Math.min(WORLD.w - 34, x));
+  keys.left = target < state.player.x - 6;
+  keys.right = target > state.player.x + 6;
+  if (!keys.left && !keys.right) state.player.vx = 0;
+}
+
+function onKey(ev, down) {
+  var k = ev.code;
+  if (k === 'ArrowLeft' || k === 'KeyA') { keys.left = down; ev.preventDefault(); }
+  else if (k === 'ArrowRight' || k === 'KeyD') { keys.right = down; ev.preventDefault(); }
+  else if (down && (k === 'Space' || k === 'Enter')) {
+    unlockAudio();
+    ev.preventDefault();
+    if (state.phase !== 'playing') start();
+  }
+  if (down && k === 'KeyR') { unlockAudio(); start(); }
+  if (down && k === 'KeyM') toggleMute();
+  if (down) unlockAudio();
+}
+
+function clearKeys() { keys.left = false; keys.right = false; pointerId = null; }
+
+window.addEventListener('keydown', function (e) { onKey(e, true); }, { passive: false });
+window.addEventListener('keyup', function (e) { onKey(e, false); });
+window.addEventListener('blur', clearKeys);
+document.addEventListener('visibilitychange', function () { if (document.hidden) clearKeys(); });
+canvas.addEventListener('pointerdown', onPointerDown);
+canvas.addEventListener('pointermove', onPointerMove);
+canvas.addEventListener('pointerup', onPointerUp);
+canvas.addEventListener('pointercancel', onPointerUp);
+canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+function toggleMute() {
+  audio.muted = !audio.muted;
+  state.muted = audio.muted;
+  muteEl.innerHTML = audio.muted ? '&#10005;' : '&#9834;';
+}
+muteEl.addEventListener('click', function () { unlockAudio(); toggleMute(); });
+
+/* ---- view -------------------------------------------------------------- */
+function resize() {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  var w = window.innerWidth, h = window.innerHeight;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  var scale = Math.min(w / WORLD.w, h / WORLD.h);
+  view.dpr = dpr; view.scale = scale; view.w = w; view.h = h;
+  view.ox = (w - WORLD.w * scale) / 2;
+  view.oy = (h - WORLD.h * scale) / 2;
+  root.style.setProperty('--field-top', (view.oy / dpr) + 'px');
+  root.style.setProperty('--field-side', (view.ox / dpr) + 'px');
+  placeHint();
+}
+
+function placeHint() {
+  var bandPx = (canvas.height - (view.oy + WORLD.h * view.scale)) / view.dpr;
+  hintEl.style.bottom = (bandPx > 26 ? bandPx + 10 : 40) + 'px';
+}
+
+/* ---- draw -------------------------------------------------------------- */
+function drawBackdrop() {
+  var w = view.w, h = view.h;
+  var g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, colorOf('bg2'));
+  g.addColorStop(1, colorOf('bg'));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  var cx = view.ox + WORLD.w * view.scale * 0.5;
+  var cy = view.oy + config.playerY * view.scale;
+  var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.52);
+  halo.addColorStop(0, rgba(colorOf('glow'), 0.2));
+  halo.addColorStop(1, rgba(colorOf('glow'), 0));
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, w, h);
+
+  if (!view.dust) {
+    view.dust = [];
+    for (var i = 0; i < 40; i++) {
+      view.dust.push({
+        x: ((i * 0.6180339887) % 1),
+        y: ((i * 0.3819660113 + 0.11) % 1),
+        r: 0.7 + ((i * 7) % 5) * 0.28,
+        a: 0.05 + ((i * 3) % 7) * 0.016
+      });
+    }
+  }
+  var drift = (state.elapsed * 0.012 + (state.phase === 'ready' ? 0.02 : 0)) % 1;
+  for (var d = 0; d < view.dust.length; d++) {
+    var du = view.dust[d];
+    var yy = ((du.y + drift) % 1) * h;
+    ctx.fillStyle = rgba(colorOf('muted'), du.a);
+    ctx.fillRect(du.x * w, yy, du.r, du.r);
+  }
+}
+
+function drawField() {
+  var s = view.scale;
+  ctx.save();
+  ctx.translate(view.ox, view.oy);
+  ctx.scale(s, s);
+  ctx.beginPath();
+  ctx.rect(0, 0, WORLD.w, WORLD.h);
+  ctx.clip();
+
+  var i;
+  for (i = 0; i < state.motes.length; i++) {
+    var m = state.motes[i];
+    ctx.fillStyle = rgba(colorOf('muted'), m.a);
+    ctx.fillRect(m.x, m.y, m.r, m.r);
+  }
+
+  ctx.strokeStyle = rgba(colorOf('obstacle'), 0.16);
+  ctx.lineWidth = 1;
+  for (i = 1; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo((WORLD.w / 4) * i, 40);
+    ctx.lineTo((WORLD.w / 4) * i, config.floorY);
+    ctx.stroke();
+  }
+
+  var threatened = false;
+  for (i = 0; i < state.enemies.length; i++) {
+    if (state.enemies[i].y > config.floorY - 190) { threatened = true; break; }
+  }
+  var band = ctx.createLinearGradient(0, config.floorY - 76, 0, config.floorY);
+  band.addColorStop(0, rgba(colorOf('danger'), 0));
+  band.addColorStop(1, rgba(colorOf('danger'), threatened ? 0.16 : 0.07));
+  ctx.fillStyle = band;
+  ctx.fillRect(0, config.floorY - 76, WORLD.w, 76);
+
+  ctx.strokeStyle = rgba(colorOf('ground'), 0.9);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, config.floorY + 2);
+  ctx.lineTo(WORLD.w, config.floorY + 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = rgba(colorOf(threatened ? 'danger' : 'ground'), threatened ? 0.75 : 0.5);
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 12]);
+  ctx.beginPath();
+  ctx.moveTo(0, config.floorY + 9);
+  ctx.lineTo(WORLD.w, config.floorY + 9);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (i = 0; i < state.pickups.length; i++) {
+    var p = state.pickups[i];
+    var pulse = 0.75 + Math.sin(p.t * 6) * 0.25;
+    ctx.strokeStyle = rgba(colorOf('signal'), 0.5 * pulse);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = colorOf('signal');
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (i = 0; i < state.enemies.length; i++) {
+    var e = state.enemies[i];
+    ctx.fillStyle = rgba(colorOf('obstacle'), 0.22);
+    ctx.beginPath();
+    ctx.moveTo(e.x - e.r * 0.52, e.y + e.r * 0.5);
+    ctx.lineTo(e.x, e.y + e.r * 2.6);
+    ctx.lineTo(e.x + e.r * 0.52, e.y + e.r * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    ctx.rotate(e.phase * 0.6);
+    ctx.fillStyle = colorOf('obstacle');
+    ctx.beginPath();
+    var r = e.r;
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r * 0.86, 0);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-r * 0.86, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = e.hp > 1 ? colorOf('danger') : rgba(colorOf('danger'), 0.75);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  for (i = 0; i < state.bullets.length; i++) {
+    var b = state.bullets[i];
+    ctx.fillStyle = rgba(colorOf('signal'), 0.16);
+    ctx.beginPath();
+    ctx.ellipse(b.x, b.y, 7, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = colorOf('signal');
+    ctx.beginPath();
+    ctx.ellipse(b.x, b.y, 2.6, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = rgba(colorOf('fx'), 0.9);
+    ctx.beginPath();
+    ctx.ellipse(b.x, b.y - 2, 1.2, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  var px = state.player.x;
+  var py = config.playerY;
+  if (state.phase === 'playing' && state.player.invuln > 0) {
+    ctx.strokeStyle = rgba(colorOf('signal'), 0.35 + Math.sin(state.tick * 0.4) * 0.2);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, config.playerR + 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = rgba(colorOf('hero'), 0.18);
+  ctx.beginPath();
+  ctx.arc(px, py, config.playerR * 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = colorOf('hero');
+  ctx.beginPath();
+  ctx.moveTo(px, py - config.playerR - 4);
+  ctx.lineTo(px + config.playerR * 0.92, py + config.playerR * 0.9);
+  ctx.lineTo(px, py + config.playerR * 0.45);
+  ctx.lineTo(px - config.playerR * 0.92, py + config.playerR * 0.9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = colorOf('hero2');
+  ctx.beginPath();
+  ctx.arc(px, py - 2, config.playerR * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  if (state.muzzle > 0) {
+    ctx.fillStyle = rgba(colorOf('fx'), Math.min(1, state.muzzle * 12));
+    ctx.beginPath();
+    ctx.ellipse(px, py - config.playerR - 6, 4, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (i = 0; i < state.sparks.length; i++) {
+    var sp = state.sparks[i];
+    var a = Math.max(0, sp.life / sp.max);
+    ctx.fillStyle = rgba(colorOf(sp.color || 'fx'), a * 0.95);
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  ctx.strokeStyle = rgba(colorOf('obstacle'), 0.22);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(view.ox + 0.5, view.oy + 0.5, WORLD.w * s - 1, WORLD.h * s - 1);
+}
+
+function drawOverlay() {
+  var w = view.w, h = view.h;
+  var g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.max(w, h) * 0.78);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  if (state.phase === 'loss') {
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = colorOf('fg');
+    ctx.textAlign = 'center';
+    ctx.font = '600 ' + Math.round(Math.min(w, h) * 0.075) + 'px ' + getComputedStyle(root).getPropertyValue('--font-display');
+    ctx.fillText(String(Math.floor(state.score)), w / 2, h * 0.44);
+    ctx.fillStyle = colorOf('muted');
+    ctx.font = Math.round(Math.min(w, h) * 0.036) + 'px ' + getComputedStyle(root).getPropertyValue('--font-body');
+    ctx.fillText('best ' + state.best + '  \u00b7  tap to retry', w / 2, h * 0.44 + Math.min(w, h) * 0.07);
+    ctx.textAlign = 'start';
+  }
+}
+
+function render() {
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  drawBackdrop();
+  if (state.shake > 0.01) {
+    var amp = state.shake * state.shake * 12;
+    ctx.translate((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp);
+  }
+  drawField();
+  ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  drawOverlay();
+}
+
+/* ---- loop -------------------------------------------------------------- */
+var last = 0, acc = 0, frames = 0, fpsClock = 0;
+
+function frame(now) {
+  if (!last) last = now;
+  var raw = (now - last) / 1000;
+  last = now;
+  var dt = Math.min(0.25, raw);
+  acc += dt;
+  var guard = 0;
+  while (acc >= config.step && guard < 12) {
+    step(config.step);
+    acc -= config.step;
+    guard += 1;
+  }
+  if (guard >= 12) acc = 0;
+  frames += 1;
+  fpsClock += dt;
+  if (fpsClock >= 0.5) { state.fps = Math.round(frames / fpsClock); frames = 0; fpsClock = 0; }
+  render();
+  requestAnimationFrame(frame);
+}
+
+/* ---- contract ---------------------------------------------------------- */
+window.__game = {
+  getState: function () {
+    return {
+      phase: state.phase,
+      score: state.score,
+      wave: state.wave,
+      lives: state.lives,
+      best: state.best,
+      playerX: state.player.x,
+      enemies: state.enemies.length,
+      bullets: state.bullets.length
+    };
+  },
+  getStats: function () {
+    return { fps: state.fps, tick: state.tick, enemies: state.enemies.length, lives: state.lives };
+  },
+  sendAction: function (action) {
+    if (action === 'start' || action === 'restart') return start();
+    if (action === 'left') { keys.left = true; keys.right = false; return true; }
+    if (action === 'right') { keys.right = true; keys.left = false; return true; }
+    if (action === 'stop') { keys.left = keys.right = false; return true; }
+    if (action === 'fire') { if (state.phase === 'playing') { fire(); return true; } return false; }
+    return false;
+  },
+  autoplay: function (ms) {
+    start();
+    state.botUntil = performance.now() + (ms || 5000);
+    return true;
+  },
+  runSelfTests: function () {
+    var out = {};
+    var saved = state.phase;
+    state.botUntil = 0;
+
+    reset();
+    out.resetIsReady = { pass: state.phase === 'ready', detail: 'phase=' + state.phase };
+
+    start();
+    out.startPlays = { pass: state.phase === 'playing', detail: 'phase=' + state.phase };
+
+    state.fireTimer = 0;
+    var before = state.bullets.length;
+    state.bullets.length = 0;
+    fire();
+    out.fireSpawnsBullets = { pass: state.bullets.length > before, detail: 'bullets=' + state.bullets.length };
+
+    state.enemies.length = 0;
+    state.bullets.length = 0;
+    state.score = 0;
+    state.enemies.push({ x: state.player.x, y: config.playerY - 120, r: config.enemyR, hp: 1, speed: 0, drift: 0, phase: 0, spin: 0 });
+    state.bullets.push({ x: state.player.x, y: config.playerY - 120, r: config.bulletR, vy: 0 });
+    step(config.step);
+    out.bulletKillsEnemy = { pass: state.enemies.length === 0 && state.score >= 10, detail: 'enemies=' + state.enemies.length + ' score=' + state.score };
+
+    reset();
+    start();
+    state.lives = 3;
+    state.enemies.push({ x: 100, y: config.floorY + 4, r: config.enemyR, hp: 1, speed: 0, drift: 0, phase: 0, spin: 0 });
+    step(config.step);
+    out.enemyCostsLife = { pass: state.lives === 2, detail: 'lives=' + state.lives };
+
+    reset();
+    start();
+    state.lives = 1;
+    state.player.invuln = 0;
+    state.enemies.push({ x: 100, y: config.floorY + 4, r: config.enemyR, hp: 1, speed: 0, drift: 0, phase: 0, spin: 0 });
+    step(config.step);
+    out.zeroLivesEndsRun = { pass: state.phase === 'loss', detail: 'phase=' + state.phase + ' lives=' + state.lives };
+
+    reset();
+    start();
+    state.player.x = 200;
+    state.pickups.push({ x: 200, y: config.playerY, r: config.pickupR, kind: 'score', t: 0 });
+    var s0 = state.score;
+    step(config.step);
+    out.pickupCollects = { pass: state.pickups.length === 0 && state.score > s0, detail: 'score=' + state.score };
+
+    reset();
+    start();
+    state.botUntil = 0;
+    for (var i = 0; i < 600; i++) step(config.step);
+    var bad = !isFinite(state.player.x) || !isFinite(state.score);
+    for (var k = 0; k < state.enemies.length; k++) {
+      if (!isFinite(state.enemies[k].x) || !isFinite(state.enemies[k].y)) bad = true;
+    }
+    out.noNaN = { pass: !bad, detail: 'player=' + Math.round(state.player.x) + ' score=' + state.score };
+
+    out.playerClamped = {
+      pass: state.player.x >= 33 && state.player.x <= WORLD.w - 33,
+      detail: 'x=' + Math.round(state.player.x)
+    };
+
+    reset();
+    state.phase = saved === 'loss' ? 'ready' : 'ready';
+    syncHud();
+    return out;
+  }
+};
+
+reset();
+resize();
+window.addEventListener('resize', function () { resize(); readTheme(); });
+readTheme();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

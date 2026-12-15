@@ -1,0 +1,11 @@
+node_modules/
+*.tgz
+.out/
+*.handoff.json
+.DS_Store
+.playtest.json
+playtests/
+.reskin/
+.ttest/
+*-9x16.mp4
+cover.png

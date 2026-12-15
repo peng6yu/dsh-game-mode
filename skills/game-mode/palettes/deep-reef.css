@@ -1,0 +1,20 @@
+/* deep-reef - sunlight sinking through water, coral signals.
+   Use for: exploration, swimming, slow puzzles.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #04222e;
+  --bg-2: #08394a;
+  --fg: #e6fbff;
+  --muted: #7fb3c2;
+  --ground: #0d4a5c;
+  --obstacle: #166d7f;
+  --hero: #ffd48a;
+  --hero-2: #ff9e57;
+  --signal: #5ef2d0;
+  --danger: #ff6b6b;
+  --fx: #ffffff;
+  --glow: #4fd6f0;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

@@ -1,0 +1,20 @@
+/* ember-forge - charcoal and molten orange, hot sparks on cold iron.
+   Use for: shooters, boss fights, forge/craft themes.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #140f0d;
+  --bg-2: #241a15;
+  --fg: #f6ece2;
+  --muted: #a68d7a;
+  --ground: #2d201a;
+  --obstacle: #5d3e2a;
+  --hero: #ffb03a;
+  --hero-2: #ff6b2c;
+  --signal: #ffe066;
+  --danger: #ff3b30;
+  --fx: #fff3e0;
+  --glow: #ff7a2f;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

@@ -1,0 +1,20 @@
+/* dusk-violet - lilac haze, warm gold player, dream logic.
+   Use for: narrative, atmospheric, slow burn.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #12101d;
+  --bg-2: #1e1a2e;
+  --fg: #f0ecff;
+  --muted: #a99fc4;
+  --ground: #282140;
+  --obstacle: #4b416a;
+  --hero: #ffd9a0;
+  --hero-2: #ffb063;
+  --signal: #b8a1ff;
+  --danger: #ff6b8a;
+  --fx: #ffffff;
+  --glow: #9d7bff;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

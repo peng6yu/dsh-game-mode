@@ -1,0 +1,20 @@
+/* mono-slate - grayscale with one crimson accent, editorial and calm.
+   Use for: puzzle, prototypes, UI-heavy games.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #0e0e10;
+  --bg-2: #1a1a1e;
+  --fg: #f4f4f5;
+  --muted: #a1a1aa;
+  --ground: #232327;
+  --obstacle: #47474d;
+  --hero: #fafafa;
+  --hero-2: #d4d4d8;
+  --signal: #e11d48;
+  --danger: #e11d48;
+  --fx: #ffffff;
+  --glow: #a1a1aa;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

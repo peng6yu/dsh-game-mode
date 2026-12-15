@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "游戏模式",
+    "description": "在输入框的 agent 预设选择器里增加一个「游戏模式」：在 PTC 模式（代码模式，`run_code`）之上加一段做游戏的流程——agent 自己定玩法、美术和难度（不会让你挑），绑一份 14 个 token 的调色板，产出一个双击就能玩的单文件 HTML 游戏，并且交付前先在无头 Chrome 里真跑一遍、截图、跑自测。内置覆盖全部五种循环的 11 个可玩模板、12 套调色板与七个脚本：playtest、palette、reskin、sprites、trailer、小游戏导出，以及 gallery——它把官方 475 个已发布模板（Apache-2.0、多文件、含 3D）拉到本地库，可浏览、可试玩、可导出改。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

@@ -1,0 +1,20 @@
+/* papercraft-day - light paper, ink outlines, flat cut-out shapes.
+   Use for: puzzle, cozy, story, anything daytime.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #f7f2e7;
+  --bg-2: #efe6d4;
+  --fg: #2a2620;
+  --muted: #7a6f5e;
+  --ground: #d9cbb2;
+  --obstacle: #b9a385;
+  --hero: #c94d28;
+  --hero-2: #f3a712;
+  --signal: #228175;
+  --danger: #c1121f;
+  --fx: #2a2620;
+  --glow: #f3a712;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

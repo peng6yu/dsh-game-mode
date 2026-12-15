@@ -1,0 +1,20 @@
+/* rust-belt - dust, steel and oxidised orange.
+   Use for: tower defense, resource, industrial.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #191512;
+  --bg-2: #2a231d;
+  --fg: #f2e9dc;
+  --muted: #a4917c;
+  --ground: #33291f;
+  --obstacle: #6b4a2c;
+  --hero: #e8b04b;
+  --hero-2: #c26a2e;
+  --signal: #8bd450;
+  --danger: #d33a2c;
+  --fx: #fff6e5;
+  --glow: #c26a2e;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

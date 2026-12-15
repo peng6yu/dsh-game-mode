@@ -1,0 +1,20 @@
+/* solar-flare - near-black with screaming yellow, warning-tape energy.
+   Use for: high-intensity action, racing, warnings.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #0a0a0a;
+  --bg-2: #171717;
+  --fg: #fffdf2;
+  --muted: #a3a3a3;
+  --ground: #262626;
+  --obstacle: #4d4d4d;
+  --hero: #ffe600;
+  --hero-2: #ff9d00;
+  --signal: #00e5a0;
+  --danger: #ff2d2d;
+  --fx: #ffffff;
+  --glow: #ffe600;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}

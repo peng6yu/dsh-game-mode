@@ -1,0 +1,20 @@
+/* arcade-crt - black glass, phosphor green, scanline nostalgia.
+   Use for: retro arcade, snake/pong/breakout.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #050805;
+  --bg-2: #0b120b;
+  --fg: #d6ffd6;
+  --muted: #6f9a6f;
+  --ground: #12210f;
+  --obstacle: #2c492a;
+  --hero: #7dff7d;
+  --hero-2: #b6ff5c;
+  --signal: #eaff6b;
+  --danger: #ff5f5f;
+  --fx: #eaffea;
+  --glow: #7dff7d;
+  --font-display: ui-monospace, monospace;
+  --font-body: ui-monospace, monospace;
+}

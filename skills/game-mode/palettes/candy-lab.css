@@ -1,0 +1,20 @@
+/* candy-lab - mint and bubblegum on milk-white.
+   Use for: casual, match-3, kids, clicker.
+   Token order is the contract: ground < obstacle < hero < signal in weight,
+   danger only for fatal/urgent, fx only for hit flashes and sparks. */
+:root {
+  --bg: #fff8fb;
+  --bg-2: #ffe9f2;
+  --fg: #3a2434;
+  --muted: #8d7284;
+  --ground: #ffd3e4;
+  --obstacle: #dfa0bc;
+  --hero: #c74a7e;
+  --hero-2: #ffa63d;
+  --signal: #278772;
+  --danger: #e02e4d;
+  --fx: #3a2434;
+  --glow: #ffa63d;
+  --font-display: ui-rounded, system-ui, sans-serif;
+  --font-body: system-ui, sans-serif;
+}
