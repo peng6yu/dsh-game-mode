@@ -158,7 +158,7 @@ window.__game = {
 ## Install
 
 ```bash
-dsh plugin --profile web add dsh-game-mode
+dsh plugin --profile web add @peng1234/dsh-game-mode
 ```
 
 Or from a local checkout, while developing:
@@ -167,14 +167,14 @@ Or from a local checkout, while developing:
 dsh plugin --profile web add /absolute/path/to/od-game-preset
 ```
 
-Afterwards `~/.dsh/profiles/web/package.json` lists `dsh-game-mode` under
+Afterwards `~/.dsh/profiles/web/package.json` lists `@peng1234/dsh-game-mode` under
 `dependencies` and `dsh.profile.bundles`; restart the web client and the composer's
 preset picker shows Game mode.
 
 ## Remove
 
 ```bash
-dsh plugin --profile web remove dsh-game-mode
+dsh plugin --profile web remove @peng1234/dsh-game-mode
 ```
 
 ## Licence

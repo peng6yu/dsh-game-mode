@@ -68,14 +68,14 @@
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
                 # `baseUrl` is the PROFILE directory, not this package: a preset
                 # tree inherits the declaring Loader's resolution base. So the
-                # skill directory is found by package name. Two names are tried
-                # because a linked dev checkout installs as `@local/dsh-game-mode`
-                # while the published package is `dsh-game-mode`.
+                # skill directory is found by package name. Three names are tried:
+                # the published package, a linked dev checkout (`@local/...`),
+                # and the bare name for a hand-installed copy.
                 - !!js >-
                   (() => {
                     const path = process.getBuiltinModule('node:path');
                     const require = process.getBuiltinModule('node:module').createRequire(baseUrl);
-                    for (const spec of ['dsh-game-mode/package.json', '@local/dsh-game-mode/package.json']) {
+                    for (const spec of ['@peng1234/dsh-game-mode/package.json', 'dsh-game-mode/package.json', '@local/dsh-game-mode/package.json']) {
                       try { return path.join(path.dirname(require.resolve(spec)), 'skills'); } catch {}
                     }
                     throw new Error('dsh-game-mode: could not locate its own package from ' + baseUrl);

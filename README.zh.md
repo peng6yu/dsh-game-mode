@@ -146,7 +146,7 @@ window.__game = {
 ## 安装
 
 ```bash
-dsh plugin --profile web add dsh-game-mode
+dsh plugin --profile web add @peng1234/dsh-game-mode
 ```
 
 或者从本地目录装（开发时用）：
@@ -155,14 +155,14 @@ dsh plugin --profile web add dsh-game-mode
 dsh plugin --profile web add /绝对路径/od-game-preset
 ```
 
-装完在 `~/.dsh/profiles/web/package.json` 里能看到 `dsh-game-mode` 在
+装完在 `~/.dsh/profiles/web/package.json` 里能看到 `@peng1234/dsh-game-mode` 在
 `dependencies` 和 `dsh.profile.bundles` 里；重启 web 端后，输入框的预设选择器里
 会多出「游戏模式」。
 
 ## 卸载
 
 ```bash
-dsh plugin --profile web remove dsh-game-mode
+dsh plugin --profile web remove @peng1234/dsh-game-mode
 ```
 
 ## 许可
