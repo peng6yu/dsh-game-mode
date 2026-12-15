@@ -161,6 +161,8 @@ window.__game = {
 dsh plugin --profile web add @peng1234/dsh-game-mode
 ```
 
+Published on npm as [`@peng1234/dsh-game-mode`](https://www.npmjs.com/package/@peng1234/dsh-game-mode).
+
 Or from a local checkout, while developing:
 
 ```bash

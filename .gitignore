@@ -9,3 +9,8 @@ playtests/
 .ttest/
 *-9x16.mp4
 cover.png
+.publish.log
+.pub.log
+.push.log
+.push.sh
+.fetch.log

@@ -149,6 +149,8 @@ window.__game = {
 dsh plugin --profile web add @peng1234/dsh-game-mode
 ```
 
+已发布到 npm：[`@peng1234/dsh-game-mode`](https://www.npmjs.com/package/@peng1234/dsh-game-mode)。
+
 或者从本地目录装（开发时用）：
 
 ```bash
